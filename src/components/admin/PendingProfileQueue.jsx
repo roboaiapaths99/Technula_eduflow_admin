@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import {
   UserCheck, CheckCircle2, AlertCircle, Check, X, RefreshCw, Smartphone,
   Key, Shield, Users, Copy, Plus, Send, Search
@@ -10,6 +11,7 @@ export default function PendingProfileQueue({ user }) {
   
   // Link Requests State
   const [linkRequests, setLinkRequests] = useState([]);
+  const [allGuardianLinks, setAllGuardianLinks] = useState([]);
   const [loadingLinks, setLoadingLinks] = useState(false);
   
   // Profile Edits State
@@ -32,6 +34,10 @@ export default function PendingProfileQueue({ user }) {
     loadAllQueues();
   }, []);
 
+  useRealtimeRefresh(['parent_links'], () => {
+    loadAllQueues();
+  });
+
   const loadAllQueues = () => {
     loadLinkRequests();
     loadProfileRequests();
@@ -41,12 +47,41 @@ export default function PendingProfileQueue({ user }) {
   const loadLinkRequests = async () => {
     setLoadingLinks(true);
     try {
-      const data = await api.getPendingLinkRequests();
-      setLinkRequests(data || []);
+      const [pending, all] = await Promise.all([
+        api.getPendingLinkRequests(),
+        api.getAllGuardianLinks().catch(() => []),
+      ]);
+      setLinkRequests(pending || []);
+      setAllGuardianLinks(all || []);
     } catch (err) {
       console.error('Failed to load pending link requests', err);
     } finally {
       setLoadingLinks(false);
+    }
+  };
+
+  const handleRevokeLink = async (linkId, parentName, studentName) => {
+    const reason = window.prompt(`Revoke parent access for ${parentName} → ${studentName}? Enter reason:`, 'Access revoked by administrator');
+    if (reason === null) return;
+    try {
+      const res = await api.revokeParentLink(linkId, reason.trim() || 'Access revoked by administrator');
+      setMessage(res.message || 'Parent access revoked.');
+      setError(null);
+      loadLinkRequests();
+    } catch (err) {
+      setError(err.message || 'Failed to revoke parent access');
+    }
+  };
+
+  const handleRevokeCode = async (codeId, codeStr) => {
+    if (!window.confirm(`Revoke Parent Link Code ${codeStr}? It will no longer work.`)) return;
+    try {
+      const res = await api.revokeParentLinkCode(codeId);
+      setMessage(res.message || `Code ${codeStr} revoked.`);
+      setError(null);
+      loadCodes();
+    } catch (err) {
+      setError(err.message || 'Failed to revoke link code');
     }
   };
 
@@ -296,17 +331,32 @@ export default function PendingProfileQueue({ user }) {
                   <tr key={req.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
                     <td style={{ padding: '14px 18px' }}>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{req.parent_name || 'Parent User'}</div>
-                      <div style={{ fontSize: '12px', color: '#64748b' }}>{req.parent_email}</div>
+                      {req.existing_parent_context && (
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#7c3aed', background: '#f5f3ff', padding: '2px 7px', borderRadius: '6px', display: 'inline-block', marginTop: '3px' }}>
+                          🔗 {req.existing_parent_context}
+                        </div>
+                      )}
+                      <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>{req.parent_email}</div>
                       <div style={{ fontSize: '11px', color: '#0284c7', marginTop: '2px' }}>Ph: {req.parent_phone}</div>
                     </td>
                     <td style={{ padding: '14px 18px' }}>
                       <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{req.student_name}</div>
                       <div style={{ fontSize: '12px', color: '#64748b' }}>Adm No: {req.admission_no} • Class {req.grade}-{req.section}</div>
+                      {(req.student_father_name || req.student_father_phone) && (
+                        <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>
+                          Recorded Father: {req.student_father_name || 'N/A'} {req.student_father_phone ? `(${req.student_father_phone})` : ''}
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: '14px 18px' }}>
                       <span style={{ background: '#e0f2fe', color: '#0369a1', padding: '3px 8px', borderRadius: '6px', fontSize: '12px', fontWeight: 600 }}>
                         {req.relation || 'Guardian'}
                       </span>
+                      {req.request_reason && (
+                        <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '4px', maxWidth: '220px' }}>
+                          “{req.request_reason}”
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: '14px 18px', color: '#64748b', fontSize: '12px' }}>
                       {req.created_at ? new Date(req.created_at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recent'}
@@ -340,6 +390,64 @@ export default function PendingProfileQueue({ user }) {
               )}
             </tbody>
           </table>
+
+          {/* Approved / Revoked Guardian Directory for Revocation Management */}
+          {allGuardianLinks.filter((l) => l.status !== 'pending').length > 0 && (
+            <div style={{ borderTop: '2px solid #e2e8f0', padding: '16px 20px', background: '#f8fafc' }}>
+              <strong style={{ fontSize: '13.5px', color: 'var(--text-primary)' }}>
+                Verified &amp; Historical Guardian Links ({allGuardianLinks.filter((l) => l.status !== 'pending').length})
+              </strong>
+              <div style={{ overflowX: 'auto', marginTop: '10px' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', background: '#fff', borderRadius: '8px' }}>
+                  <thead>
+                    <tr style={{ background: '#f1f5f9', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                      <th style={{ padding: '10px 14px' }}>Parent</th>
+                      <th style={{ padding: '10px 14px' }}>Student</th>
+                      <th style={{ padding: '10px 14px' }}>Relation</th>
+                      <th style={{ padding: '10px 14px' }}>Status</th>
+                      <th style={{ padding: '10px 14px', textAlign: 'right' }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allGuardianLinks.filter((l) => l.status !== 'pending').slice(0, 50).map((lnk) => (
+                      <tr key={lnk.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                        <td style={{ padding: '10px 14px' }}>
+                          <strong>{lnk.parent_name}</strong>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>Ph: {lnk.parent_phone}</div>
+                        </td>
+                        <td style={{ padding: '10px 14px' }}>
+                          {lnk.student_name} <span style={{ color: '#64748b' }}>({lnk.admission_no} • {lnk.grade}-{lnk.section})</span>
+                        </td>
+                        <td style={{ padding: '10px 14px' }}>{lnk.relation}</td>
+                        <td style={{ padding: '10px 14px' }}>
+                          <span style={{
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            background: lnk.status === 'approved' ? '#dcfce7' : '#fee2e2',
+                            color: lnk.status === 'approved' ? '#166534' : '#991b1b',
+                          }}>
+                            {lnk.status?.toUpperCase()}
+                          </span>
+                        </td>
+                        <td style={{ padding: '10px 14px', textAlign: 'right' }}>
+                          {lnk.status === 'approved' && (
+                            <button
+                              onClick={() => handleRevokeLink(lnk.id, lnk.parent_name, lnk.student_name)}
+                              style={{ background: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '6px', padding: '4px 10px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                            >
+                              Revoke Access
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -525,26 +633,42 @@ export default function PendingProfileQueue({ user }) {
                         </span>
                       </td>
                       <td style={{ padding: '12px 18px' }}>
-                        {c.is_used ? (
+                        {c.is_revoked ? (
+                          <span style={{ background: '#fee2e2', color: '#991b1b', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700 }}>
+                            Revoked
+                          </span>
+                        ) : c.is_used ? (
                           <span style={{ background: '#dcfce7', color: '#166534', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700 }}>
                             Linked ({c.relation || 'Parent'})
                           </span>
                         ) : (
                           <span style={{ background: '#fef3c7', color: '#b45309', padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700 }}>
-                            Unused / Pending
+                            Unused / Active
                           </span>
                         )}
                       </td>
                       <td style={{ padding: '12px 18px', textAlign: 'right' }}>
-                        <button
-                          onClick={() => handleCopyCode(c.code)}
-                          className="btn-secondary"
-                          style={{ fontSize: '12px', padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                          title="Copy Link Code to clipboard"
-                        >
-                          <Copy size={13} />
-                          {copiedCode === c.code ? 'Copied!' : 'Copy'}
-                        </button>
+                        <div style={{ display: 'inline-flex', gap: '6px' }}>
+                          <button
+                            onClick={() => handleCopyCode(c.code)}
+                            className="btn-secondary"
+                            style={{ fontSize: '12px', padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                            title="Copy Link Code to clipboard"
+                          >
+                            <Copy size={13} />
+                            {copiedCode === c.code ? 'Copied!' : 'Copy'}
+                          </button>
+                          {!c.is_used && !c.is_revoked && (
+                            <button
+                              onClick={() => handleRevokeCode(c.id, c.code)}
+                              className="btn-secondary"
+                              style={{ fontSize: '12px', padding: '5px 10px', color: '#dc2626', borderColor: '#fecaca' }}
+                              title="Revoke this Link Code"
+                            >
+                              Revoke
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))

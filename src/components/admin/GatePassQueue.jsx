@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api, API_BASE } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import {
   ShieldCheck, Search, CheckCircle2, AlertCircle, Clock,
   ArrowUpRight, ArrowDownLeft, RefreshCw, X, Filter, Check, User
@@ -19,11 +20,9 @@ export default function GatePassQueue({ user }) {
 
   useEffect(() => {
     loadPasses(true);
-    const interval = setInterval(() => {
-      loadPasses(false);
-    }, 12000);
-    return () => clearInterval(interval);
   }, [statusFilter]);
+
+  useRealtimeRefresh(['gate_passes'], () => loadPasses(false));
 
   const loadPasses = async (showSpinner = false) => {
     if (showSpinner) setLoading(true);

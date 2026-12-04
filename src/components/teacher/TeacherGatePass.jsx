@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import {
   ShieldCheck, RefreshCw, Clock, User, Phone,
   CheckCircle2, AlertCircle, ArrowUpRight, ArrowDownLeft
@@ -11,12 +12,35 @@ export default function TeacherGatePass({ user, grade, section }) {
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [error, setError] = useState(null);
+  const [actionId, setActionId] = useState(null);
 
-  useEffect(() => {
-    loadPasses();
-    const interval = setInterval(loadPasses, 12000); // 12-sec live sync
-    return () => clearInterval(interval);
-  }, [grade, section]);
+  const handleApprove = async (passId) => {
+    setActionId(passId);
+    setError(null);
+    try {
+      await api.approveGatePass(passId);
+      await loadPasses();
+    } catch (err) {
+      setError(err.message || 'Failed to approve gate pass');
+    } finally {
+      setActionId(null);
+    }
+  };
+
+  const handleReject = async (passId) => {
+    const reason = window.prompt('Enter rejection reason:', 'Not approved by Class Teacher');
+    if (reason === null) return;
+    setActionId(passId);
+    setError(null);
+    try {
+      await api.rejectGatePass(passId, reason.trim() || 'Not approved by Class Teacher');
+      await loadPasses();
+    } catch (err) {
+      setError(err.message || 'Failed to reject gate pass');
+    } finally {
+      setActionId(null);
+    }
+  };
 
   const loadPasses = async () => {
     try {
@@ -36,6 +60,12 @@ export default function TeacherGatePass({ user, grade, section }) {
     }
   };
 
+  useEffect(() => {
+    loadPasses();
+  }, [grade, section]);
+
+  useRealtimeRefresh(['gate_passes'], loadPasses);
+
   const filteredPasses = passes.filter(p => {
     if (statusFilter !== 'all' && p.status !== statusFilter) return false;
     if (search.trim()) {
@@ -52,7 +82,7 @@ export default function TeacherGatePass({ user, grade, section }) {
   const getStatusBadge = (status) => {
     switch (status) {
       case 'requested':
-        return <span className="pill pill-amber">⏳ Pending Admin Approval</span>;
+        return <span className="pill pill-amber">⏳ Pending Approval</span>;
       case 'approved':
         return <span className="pill pill-emerald">✓ Approved (At Gate)</span>;
       case 'out':
@@ -196,6 +226,29 @@ export default function TeacherGatePass({ user, grade, section }) {
                   )}
                 </div>
               </div>
+
+              {p.status === 'requested' && (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '12px' }}>
+                  <button
+                    type="button"
+                    disabled={actionId === p.id}
+                    onClick={() => handleApprove(p.id)}
+                    className="btn-primary"
+                    style={{ flex: 1, padding: '8px', fontSize: '12px', fontWeight: 700, background: '#16a34a' }}
+                  >
+                    {actionId === p.id ? 'Processing...' : '✓ Approve Pass'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={actionId === p.id}
+                    onClick={() => handleReject(p.id)}
+                    className="btn-secondary"
+                    style={{ padding: '8px 12px', fontSize: '12px', fontWeight: 700, color: '#dc2626', borderColor: '#fecaca' }}
+                  >
+                    ✕ Reject
+                  </button>
+                </div>
+              )}
 
               <div style={{ marginTop: '12px', fontSize: '11px', color: '#94a3b8', textAlign: 'right' }}>
                 Requested {new Date(p.created_at).toLocaleDateString()}

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api, setToken, setUser } from '../../api';
+import { sanitizeMobileInput, isValidIndianMobile } from '../../utils/phoneValidation';
 import { Shield, Sparkles, School, Lock, Mail, ArrowRight, UserCheck, Building2, Phone, MapPin, CheckCircle2, Globe, X, Search, ChevronDown, Check } from 'lucide-react';
 
 export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
@@ -37,8 +38,9 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
   // Forgot Password state
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetCode, setResetCode] = useState('');
+  const [resetAuthorization, setResetAuthorization] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [forgotStep, setForgotStep] = useState(1);
+  const [forgotStep, setForgotStep] = useState(1); // 1: email, 2: verify code, 3: set password
 
   // School Registration state
   const [regForm, setRegForm] = useState({
@@ -63,14 +65,13 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
     }
     setLoading(true);
     setError(null);
+    setSuccessMsg(null);
+    setResetCode('');
+    setResetAuthorization('');
+    setNewPassword('');
     try {
-      const res = await api.forgotPassword(forgotEmail.trim());
-      if (res.reset_token) {
-        setResetCode(res.reset_token);
-        setSuccessMsg(`Recovery code sent to your email! (Your Code: ${res.reset_token})`);
-      } else {
-        setSuccessMsg(res.message || 'If this email is registered, a reset link or code has been sent.');
-      }
+      const res = await api.forgotPassword(forgotEmail.trim(), selectedSchool?.id || null);
+      setSuccessMsg(res.message || 'If this email is registered, a recovery code has been sent to your registered email address.');
       setForgotStep(2);
     } catch (err) {
       setError(err.message || 'Failed to process password reset request');
@@ -79,10 +80,36 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
     }
   };
 
+  const handleVerifyRecoveryCode = async (e) => {
+    if (e) e.preventDefault();
+    if (!resetCode.trim()) {
+      setError('Please enter the recovery code sent to your email');
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.verifyRecoveryCode({
+        email: forgotEmail.trim(),
+        recovery_code: resetCode.trim(),
+        ...(selectedSchool?.id ? { school_id: selectedSchool.id } : {}),
+      });
+      setResetAuthorization(res.reset_authorization);
+      setResetCode('');
+      setSuccessMsg('Recovery code verified. Please set your new password.');
+      setForgotStep(3);
+    } catch (err) {
+      setError(err.message || 'Invalid or expired recovery code. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleCompleteReset = async (e) => {
     if (e) e.preventDefault();
-    if (!resetCode.trim() || !newPassword.trim()) {
-      setError('Please provide both the reset code and your new password');
+    if (!resetAuthorization || !newPassword) {
+      setError('Please verify your recovery code and enter a new password');
       return;
     }
     if (newPassword.length < 6) {
@@ -94,16 +121,20 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
     try {
       const res = await api.resetPassword({
         email: forgotEmail.trim(),
-        reset_token: resetCode.trim(),
+        reset_authorization: resetAuthorization,
         new_password: newPassword,
+        ...(selectedSchool?.id ? { school_id: selectedSchool.id } : {}),
       });
       setSuccessMsg(res.message || 'Password has been reset! Please sign in with your new credentials.');
       setMode('login');
       setEmail(forgotEmail);
       setPassword('');
+      setResetCode('');
+      setResetAuthorization('');
+      setNewPassword('');
       setForgotStep(1);
     } catch (err) {
-      setError(err.message || 'Failed to reset password. Please check the reset code.');
+      setError(err.message || 'Failed to reset password. Please verify your recovery code again.');
     } finally {
       setLoading(false);
     }
@@ -804,12 +835,14 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
           <div>
             <div style={{ marginBottom: '20px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)', margin: '0 0 6px 0' }}>
-                {forgotStep === 1 ? 'Reset Your Password' : 'Set New Password'}
+                {forgotStep === 1 ? 'Reset Your Password' : forgotStep === 2 ? 'Verify Recovery Code' : 'Set New Password'}
               </h3>
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: 0 }}>
                 {forgotStep === 1
-                  ? 'Enter your registered email address to receive a secure recovery code.'
-                  : 'Enter the recovery code sent to your email and choose a new password.'}
+                  ? 'Enter your registered email address to receive a 6-digit recovery code.'
+                  : forgotStep === 2
+                  ? 'Enter the 6-digit recovery code delivered to your email address.'
+                  : 'Choose a new secure password for your account.'}
               </p>
             </div>
 
@@ -836,7 +869,7 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
                 <div style={{ display: 'flex', gap: '10px' }}>
                   <button
                     type="button"
-                    onClick={() => { setMode('login'); setError(null); setSuccessMsg(null); }}
+                    onClick={() => { setMode('login'); setError(null); setSuccessMsg(null); setResetCode(''); setResetAuthorization(''); }}
                     className="btn-secondary"
                     style={{ flex: 1, justifyContent: 'center' }}
                   >
@@ -852,22 +885,47 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
                   </button>
                 </div>
               </form>
-            ) : (
-              <form onSubmit={handleCompleteReset}>
+            ) : forgotStep === 2 ? (
+              <form onSubmit={handleVerifyRecoveryCode}>
                 <div style={{ marginBottom: '16px' }}>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
-                    Reset Code
+                    Recovery Code
                   </label>
                   <input
                     type="text"
+                    name="recovery_code"
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    maxLength={8}
                     required
                     value={resetCode}
                     onChange={(e) => setResetCode(e.target.value)}
-                    placeholder="e.g. 8-character code"
+                    placeholder="Enter 6-digit code from email"
                     className="form-input"
                   />
                 </div>
 
+                <div style={{ display: 'flex', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => { setForgotStep(1); setResetCode(''); setError(null); }}
+                    className="btn-secondary"
+                    style={{ flex: 1, justifyContent: 'center' }}
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="btn-primary"
+                    style={{ flex: 1.5, justifyContent: 'center' }}
+                  >
+                    {loading ? 'Verifying...' : 'Verify Code'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleCompleteReset}>
                 <div style={{ marginBottom: '22px' }}>
                   <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '6px' }}>
                     New Password
@@ -876,6 +934,7 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
                     <Lock size={16} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '13px' }} />
                     <input
                       type="password"
+                      autoComplete="new-password"
                       required
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
@@ -889,11 +948,11 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
                 <div style={{ display: 'flex', gap: '10px' }}>
                   <button
                     type="button"
-                    onClick={() => setForgotStep(1)}
+                    onClick={() => { setForgotStep(1); setResetAuthorization(''); setNewPassword(''); setError(null); }}
                     className="btn-secondary"
                     style={{ flex: 1, justifyContent: 'center' }}
                   >
-                    Back
+                    Start Over
                   </button>
                   <button
                     type="submit"
@@ -982,9 +1041,11 @@ export default function LoginModal({ onLoginSuccess, onOpenPrivacy }) {
                   </label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={regForm.phone}
-                    onChange={(e) => setRegForm({ ...regForm, phone: e.target.value })}
-                    placeholder="+91 11 2345 6789"
+                    onChange={(e) => setRegForm({ ...regForm, phone: sanitizeMobileInput(e.target.value) })}
+                    placeholder="10-digit mobile number"
                     className="form-input"
                     style={{ fontSize: '13px' }}
                   />

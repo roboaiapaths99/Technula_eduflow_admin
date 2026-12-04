@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api, API_BASE } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import TrendLine from '../analytics/TrendLine';
 import ChatDrawer from '../communication/ChatDrawer';
 import GatePassCenter from './GatePassCenter';
@@ -24,6 +25,19 @@ import {
 export default function ParentPortal({ user, onOpenReportCard }) {
   const [activeTab, setActiveTab] = useState('fees'); // 'fees' | 'homework' | 'ptc' | 'certificates' | 'diary' | 'leaves' | 'schedule' | 'academic' | 'chat' | 'gatepass' | 'attendance_view' | 'datesheet' | 'almanac' | 'holidays' | 'gallery' | 'activities' | 'teachers' | 'profile'
   const [studentId, setStudentId] = useState(null);
+
+  useEffect(() => {
+    const applyPending = (detail) => {
+      if (detail?.role === 'parent' && detail?.subTab) {
+        setActiveTab(detail.subTab);
+        window.__eduflowPendingNav = null;
+      }
+    };
+    if (window.__eduflowPendingNav) applyPending(window.__eduflowPendingNav);
+    const handler = (e) => applyPending(e?.detail);
+    window.addEventListener('eduflow:navigate', handler);
+    return () => window.removeEventListener('eduflow:navigate', handler);
+  }, []);
   const [studentInfo, setStudentInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showNotificationModal, setShowNotificationModal] = useState(false);
@@ -36,6 +50,8 @@ export default function ParentPortal({ user, onOpenReportCard }) {
 
   // Homework state
   const [homeworkList, setHomeworkList] = useState([]);
+  const [uploadingHwId, setUploadingHwId] = useState(null);
+  const [hwUploadMsg, setHwUploadMsg] = useState(null);
 
   // Leave state
   const [leavesList, setLeavesList] = useState([]);
@@ -151,6 +167,10 @@ export default function ParentPortal({ user, onOpenReportCard }) {
     };
     fetchLinkedStudent();
   }, [user]);
+
+  useRealtimeRefresh(['fees', 'gate_passes', 'marks', 'datesheets', 'timetable', 'leaves', 'parent_links', 'homework'], () => {
+    if (studentId) loadChildData();
+  });
 
   // Load child data
   const loadChildData = async () => {
@@ -952,14 +972,29 @@ export default function ParentPortal({ user, onOpenReportCard }) {
 
       {/* ── TAB 2: HOMEWORK DIARY ── */}
       {activeTab === 'homework' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {hwUploadMsg && (
+            <div style={{
+              padding: '10px 14px', borderRadius: '8px', fontSize: '13px', fontWeight: 600,
+              background: hwUploadMsg.type === 'error' ? '#fef2f2' : '#f0fdf4',
+              color: hwUploadMsg.type === 'error' ? '#dc2626' : '#166534',
+              border: `1px solid ${hwUploadMsg.type === 'error' ? '#fecaca' : '#bbf7d0'}`
+            }}>
+              {hwUploadMsg.text}
+            </div>
+          )}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
-          {homeworkList.map((hw) => (
+          {homeworkList.map((hw) => {
+            const isSubmitted = ['SUBMITTED', 'LATE', 'GRADED', 'APPROVED'].includes(hw.status);
+            const isUploading = uploadingHwId === hw.id;
+            const isManual = hw.submission_mode === 'MANUAL_IN_SCHOOL';
+            return (
             <div key={hw.id} className="tech-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
                   <span className="pill pill-primary" style={{ fontSize: '11px' }}>{hw.subject_name}</span>
-                  <span style={{ fontSize: '11px', color: hw.status === 'OVERDUE' ? '#dc2626' : (hw.status === 'SUBMITTED' ? '#16a34a' : '#d97706'), fontWeight: 700 }}>
-                    {hw.status === 'SUBMITTED' ? '✓ Completed' : `Due: ${hw.due_date}`}
+                  <span style={{ fontSize: '11px', color: hw.status === 'OVERDUE' ? '#dc2626' : (isSubmitted ? '#16a34a' : '#d97706'), fontWeight: 700 }}>
+                    {isSubmitted ? '✓ Completed' : `Due: ${hw.due_date}`}
                   </span>
                 </div>
 
@@ -991,16 +1026,86 @@ export default function ParentPortal({ user, onOpenReportCard }) {
                     </a>
                   </div>
                 )}
+
+                {hw.submission_file_url && (
+                  <div style={{ marginTop: '8px' }}>
+                    <a
+                      href={hw.submission_file_url.startsWith('http') ? hw.submission_file_url : `http://localhost:8000${hw.submission_file_url}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '12px',
+                        color: '#16a34a',
+                        fontWeight: 600,
+                        textDecoration: 'underline',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Paperclip size={13} /> Submitted: {hw.submission_file_name || 'View Uploaded File'}
+                    </a>
+                  </div>
+                )}
               </div>
 
-              <div style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Status:</span>
-                <span className={hw.status === 'SUBMITTED' ? 'pill pill-success' : (hw.status === 'OVERDUE' ? 'pill pill-warning' : 'pill')} style={{ fontSize: '11px' }}>
-                  {hw.status}
-                </span>
+              <div style={{ marginTop: '14px', paddingTop: '10px', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Status:</span>
+                  <span className={isSubmitted ? 'pill pill-success' : (hw.status === 'OVERDUE' ? 'pill pill-warning' : 'pill')} style={{ fontSize: '11px' }}>
+                    {hw.submission_status || hw.status}
+                  </span>
+                </div>
+                {isManual ? (
+                  <div style={{ padding: '8px 12px', borderRadius: '8px', background: '#fef3c7', color: '#92400e', fontSize: '12px', fontWeight: 600, textAlign: 'center' }}>
+                    🏫 In-School Submission (Submit work directly to teacher)
+                  </div>
+                ) : (
+                <>
+                <input
+                  type="file"
+                  id={`parent-hw-upload-${hw.id}`}
+                  accept=".pdf,image/png,image/jpeg,image/jpg,image/gif,image/webp"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!f || !studentId) return;
+                    const ext = (f.name.split('.').pop() || '').toLowerCase();
+                    if (!['pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext)) {
+                      setHwUploadMsg({ type: 'error', text: 'Only PDF and image files (.pdf, .jpg, .png, .webp) are allowed.' });
+                      return;
+                    }
+                    setUploadingHwId(hw.id);
+                    setHwUploadMsg(null);
+                    try {
+                      await api.submitStudentHomework(hw.id, studentId, f);
+                      setHwUploadMsg({ type: 'success', text: `Homework "${hw.title}" uploaded and automatically submitted!` });
+                      await loadChildData();
+                    } catch (err) {
+                      setHwUploadMsg({ type: 'error', text: err.message || 'Failed to upload homework.' });
+                    } finally {
+                      setUploadingHwId(null);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={isUploading}
+                  style={{ width: '100%', padding: '8px 12px', fontSize: '12px', fontWeight: 700 }}
+                  onClick={() => document.getElementById(`parent-hw-upload-${hw.id}`)?.click()}
+                >
+                  {isUploading ? 'Uploading...' : (isSubmitted ? 'Re-upload Homework (PDF / Image)' : 'Upload Homework (PDF / Image)')}
+                </button>
+                </>
+                )}
               </div>
             </div>
-          ))}
+            );
+          })}
+        </div>
         </div>
       )}
 

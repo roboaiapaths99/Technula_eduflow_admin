@@ -8,6 +8,8 @@ import TeacherGallery from './TeacherGallery';
 import TeacherGatePass from './TeacherGatePass';
 import LeaveManager from '../admin/LeaveManager';
 import ChatDrawer from '../communication/ChatDrawer';
+import StudentProgressAnalytics from '../analytics/StudentProgressAnalytics';
+import TeacherAnalyticsDashboard from './TeacherAnalyticsDashboard';
 import {
   Calendar, Check, X, Clock, Save, Sparkles, UserCheck,
   FileText, ArrowRight, Award, MessageSquare, AlertCircle,
@@ -15,16 +17,45 @@ import {
   CalendarDays, FileCheck, Camera, ShieldAlert
 } from 'lucide-react';
 
-export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'attendance' }) {
+export default function TeacherPWA({
+  user,
+  onOpenReportCard,
+  initialSubTab = 'attendance',
+  externalSubTab,
+  onSubTabChange,
+  externalInsightsMode,
+  onInsightsModeChange,
+}) {
   const schoolId = user?.school_id;
-  const [activeSubTab, setActiveSubTab] = useState(initialSubTab); // 'attendance' | 'schedule' | 'homework' | 'leaves' | 'marks' | 'feedback' | 'messages'
+  const [activeSubTab, setActiveSubTabRaw] = useState(externalSubTab || initialSubTab);
   const [showChatDrawer, setShowChatDrawer] = useState(false);
 
+  const setActiveSubTab = (tab) => {
+    setActiveSubTabRaw(tab);
+    if (onSubTabChange) onSubTabChange(tab);
+  };
+
   useEffect(() => {
-    if (initialSubTab) {
-      setActiveSubTab(initialSubTab);
+    if (externalSubTab && externalSubTab !== activeSubTab) {
+      setActiveSubTabRaw(externalSubTab);
+    } else if (!externalSubTab && initialSubTab) {
+      setActiveSubTabRaw(initialSubTab);
     }
-  }, [initialSubTab]);
+  }, [externalSubTab, initialSubTab]);
+
+  useEffect(() => {
+    const applyPending = (detail) => {
+      if (detail?.role === 'teacher' && detail?.subTab) {
+        setActiveSubTab(detail.subTab);
+        if (detail.subTab === 'messages') setShowChatDrawer(true);
+        window.__eduflowPendingNav = null;
+      }
+    };
+    if (window.__eduflowPendingNav) applyPending(window.__eduflowPendingNav);
+    const handler = (e) => applyPending(e?.detail);
+    window.addEventListener('eduflow:navigate', handler);
+    return () => window.removeEventListener('eduflow:navigate', handler);
+  }, []);
 
   // Exams list for marks & feedback
   const [exams, setExams] = useState([]);
@@ -33,8 +64,12 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
   // Attendance state
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const assignedClasses = user?.assignments || [];
-  const [grade, setGrade] = useState(() => user?.primary_class?.grade || user?.assignments?.[0]?.grade || '');
-  const [section, setSection] = useState(() => user?.primary_class?.section || user?.assignments?.[0]?.section || '');
+  const [authorizedAttendanceClasses, setAuthorizedAttendanceClasses] = useState([]);
+  const [attendanceSchoolWide, setAttendanceSchoolWide] = useState(false);
+  const [loadingAuthorizedClasses, setLoadingAuthorizedClasses] = useState(true);
+  const [attendanceError, setAttendanceError] = useState(null);
+  const [grade, setGrade] = useState('');
+  const [section, setSection] = useState('');
 
   const [roster, setRoster] = useState([]);
   const [loadingAtt, setLoadingAtt] = useState(false);
@@ -54,8 +89,21 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
   const [savingDiary, setSavingDiary] = useState(false);
   const [diarySuccess, setDiarySuccess] = useState(null);
 
-  // Class Insights state (Feature 8)
+  // Class Insights & AI Analytics state
   const [insightsData, setInsightsData] = useState(null);
+  const [aiPerformance, setAiPerformance] = useState(null);
+  const [insightsViewMode, setInsightsViewModeRaw] = useState(externalInsightsMode || 'classwise');
+  const setInsightsViewMode = (m) => {
+    setInsightsViewModeRaw(m);
+    if (onInsightsModeChange) onInsightsModeChange(m);
+  };
+  useEffect(() => {
+    if (externalInsightsMode && externalInsightsMode !== insightsViewMode) {
+      setInsightsViewModeRaw(externalInsightsMode);
+    }
+  }, [externalInsightsMode]);
+  const [insightsAcademicYear, setInsightsAcademicYear] = useState('');
+  const [insightsSubjectId, setInsightsSubjectId] = useState('');
   const [loadingInsights, setLoadingInsights] = useState(false);
 
   // Marks Matrix state
@@ -63,6 +111,14 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
   const [loadingMatrix, setLoadingMatrix] = useState(false);
   const [savingMarks, setSavingMarks] = useState(false);
   const [marksSuccess, setMarksSuccess] = useState(false);
+
+  // Exam Results state (visible to Class Teacher & Subject Teacher)
+  const [resultsData, setResultsData] = useState([]);
+  const [resultsExamMeta, setResultsExamMeta] = useState(null);
+  const [loadingResults, setLoadingResults] = useState(false);
+  const [resultsGradeFilter, setResultsGradeFilter] = useState('');
+  const [resultsSectionFilter, setResultsSectionFilter] = useState('');
+  const [expandedResultId, setExpandedResultId] = useState(null);
 
   // Feedback state
   const [selectedStudent, setSelectedStudent] = useState(null);
@@ -75,18 +131,74 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
 
   // Load exams
   useEffect(() => {
-    api.adminListExams().then(data => {
-      setExams(data || []);
-      if (data && data.length > 0) {
-        setSelectedExamId(data[0].id);
+    api.listExamsV2().then(res => {
+      const list = res?.exams || (Array.isArray(res) ? res : []);
+      setExams(list);
+      if (list.length > 0) {
+        setSelectedExamId(list[0].id);
       }
-    }).catch(console.error);
+    }).catch(() => {
+      api.adminListExams().then(data => {
+        const list = Array.isArray(data) ? data : [];
+        setExams(list);
+        if (list.length > 0) setSelectedExamId(list[0].id);
+      }).catch(console.error);
+    });
   }, [schoolId]);
+
+  // Load authorized attendance classes from backend
+  useEffect(() => {
+    let active = true;
+    setLoadingAuthorizedClasses(true);
+    api.getAuthorizedAttendanceClasses()
+      .then((res) => {
+        if (!active) return;
+        const classes = res?.classes || [];
+        setAuthorizedAttendanceClasses(classes);
+        setAttendanceSchoolWide(Boolean(res?.school_wide));
+        if (classes.length > 0) {
+          setGrade((prevG) => {
+            const exists = classes.some((c) => c.grade === prevG);
+            return exists ? prevG : classes[0].grade;
+          });
+          setSection((prevS) => {
+            const exists = classes.some((c) => c.section === prevS);
+            return exists ? prevS : classes[0].section;
+          });
+        } else {
+          setGrade('');
+          setSection('');
+          setRoster([]);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuthorizedAttendanceClasses([]);
+        setGrade('');
+        setSection('');
+      })
+      .finally(() => {
+        if (active) setLoadingAuthorizedClasses(false);
+      });
+    return () => { active = false; };
+  }, [schoolId, activeSubTab]);
 
   // Load Attendance sheet
   const loadAttendance = async () => {
+    if (!grade || !section) {
+      setRoster([]);
+      return;
+    }
+    const isAuthorized = attendanceSchoolWide || authorizedAttendanceClasses.some(
+      (c) => c.grade === grade && c.section === section
+    );
+    if (!isAuthorized) {
+      setRoster([]);
+      return;
+    }
     setLoadingAtt(true);
     setSaveSuccess(false);
+    setAttendanceError(null);
     try {
       const data = await api.getClassAttendance(schoolId, grade, section, selectedDate);
       const initialRoster = (data.students || []).map(s => ({
@@ -96,18 +208,46 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
       setRoster(initialRoster);
     } catch (e) {
       console.error('Failed to load attendance roster', e);
+      setAttendanceError(e.message || 'You are not authorized to access this class attendance.');
+      setRoster([]);
     } finally {
       setLoadingAtt(false);
     }
   };
 
   useEffect(() => {
-    loadAttendance();
-  }, [selectedDate, grade, section]);
+    if (!loadingAuthorizedClasses && grade && section) {
+      loadAttendance();
+    }
+  }, [selectedDate, grade, section, loadingAuthorizedClasses, authorizedAttendanceClasses]);
+
+  // Load authorized marks scope when opening Marks tab (supports SubjectTeachers without attendance access)
+  const [authorizedMarksScope, setAuthorizedMarksScope] = useState([]);
+  useEffect(() => {
+    if (activeSubTab !== 'marks') return;
+    let active = true;
+    api.getAuthorizedMarksScope()
+      .then((res) => {
+        if (!active) return;
+        const list = res?.assignments || [];
+        setAuthorizedMarksScope(list);
+        if (!res?.school_wide && list.length > 0) {
+          const matchesCurrent = list.some((a) => a.grade === grade && a.section === section);
+          if (!matchesCurrent) {
+            setGrade(list[0].grade);
+            setSection(list[0].section);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setAuthorizedMarksScope([]);
+      });
+    return () => { active = false; };
+  }, [activeSubTab, schoolId]);
 
   // Load Marks Matrix
   const loadMarksMatrix = async () => {
-    if (!selectedExamId) return;
+    if (!selectedExamId || !grade || !section) return;
     setLoadingMatrix(true);
     setMarksSuccess(false);
     try {
@@ -115,16 +255,38 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
       setMatrixData(data || { subjects: [], roster: [] });
     } catch (e) {
       console.error('Failed to load marks matrix', e);
+      setMatrixData({ subjects: [], roster: [] });
     } finally {
       setLoadingMatrix(false);
     }
   };
 
   useEffect(() => {
-    if (activeSubTab === 'marks' && selectedExamId) {
+    if (activeSubTab === 'marks' && selectedExamId && grade && section) {
       loadMarksMatrix();
     }
   }, [activeSubTab, selectedExamId, grade, section]);
+
+  const loadExamResults = async () => {
+    if (!selectedExamId) return;
+    setLoadingResults(true);
+    try {
+      const res = await api.getExamResultsV2(selectedExamId, resultsGradeFilter, resultsSectionFilter);
+      setResultsData(res?.results || []);
+      setResultsExamMeta(res?.exam || null);
+    } catch (e) {
+      console.error('Failed to load exam results', e);
+      setResultsData([]);
+    } finally {
+      setLoadingResults(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeSubTab === 'results' && selectedExamId) {
+      loadExamResults();
+    }
+  }, [activeSubTab, selectedExamId, resultsGradeFilter, resultsSectionFilter]);
 
   const handleStatusChange = (studentId, newStatus) => {
     setRoster(prev => prev.map(s => s.student_id === studentId ? { ...s, status: newStatus } : s));
@@ -239,12 +401,28 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
     }
   };
 
-  // Feature 8: Class Insights Handlers
+  // Feature 8: Class & Subject AI Insights Handlers
   const loadClassInsights = async () => {
     setLoadingInsights(true);
     try {
-      const data = await api.getTeacherClassInsights(schoolId, grade, section, selectedExamId);
-      setInsightsData(data || null);
+      const aiData = await api.getTeacherAiPerformance({
+        examId: selectedExamId,
+        grade,
+        section,
+        subjectId: insightsSubjectId,
+        academicYear: insightsAcademicYear,
+      }).catch(() => null);
+      setAiPerformance(aiData || null);
+      if (aiData?.academic_year && !insightsAcademicYear) {
+        setInsightsAcademicYear(aiData.academic_year);
+      }
+      if (aiData?.exam_id && !selectedExamId) {
+        setSelectedExamId(aiData.exam_id);
+      }
+      if (aiData?.selected_class_summary && (!grade || !section)) {
+        setGrade(aiData.selected_class_summary.grade);
+        setSection(aiData.selected_class_summary.section);
+      }
     } catch (e) {
       console.error('Failed to load class insights', e);
     } finally {
@@ -256,20 +434,24 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
     if (activeSubTab === 'insights') {
       loadClassInsights();
     }
-  }, [activeSubTab, grade, section, selectedExamId]);
+  }, [activeSubTab, grade, section, selectedExamId, insightsSubjectId, insightsAcademicYear]);
 
   // Marks editing
-  const handleScoreChange = (studentId, subjectId, newScore) => {
-    const parsed = Math.max(0, Math.min(100, parseFloat(newScore) || 0));
+  const handleScoreChange = (studentId, subjectId, newScore, maxMarks = 100) => {
     setMatrixData(prev => {
       const updatedRoster = prev.roster.map(st => {
         if (st.student_id === studentId) {
+          const isBlank = newScore === '' || newScore === null || newScore === undefined;
+          const parsed = isBlank ? null : Math.max(0, Math.min(maxMarks, parseFloat(newScore) || 0));
           const updatedMarks = {
             ...st.marks,
             [subjectId]: {
               ...(st.marks[subjectId] || {}),
               obtained: parsed,
-              max: 100,
+              marks_obtained: parsed,
+              entry_status: isBlank ? 'PENDING' : 'ENTERED',
+              max: maxMarks,
+              max_marks: maxMarks,
             }
           };
           return { ...st, marks: updatedMarks };
@@ -280,36 +462,114 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
     });
   };
 
+  const handleEntryStatusChange = (studentId, subjectId, newStatus) => {
+    setMatrixData(prev => {
+      const updatedRoster = prev.roster.map(st => {
+        if (st.student_id === studentId) {
+          const cur = st.marks[subjectId] || {};
+          const updatedMarks = {
+            ...st.marks,
+            [subjectId]: {
+              ...cur,
+              entry_status: newStatus,
+              obtained: newStatus === 'ENTERED' ? cur.obtained : null,
+              marks_obtained: newStatus === 'ENTERED' ? cur.marks_obtained : null,
+            }
+          };
+          return { ...st, marks: updatedMarks };
+        }
+        return st;
+      });
+      return { ...prev, roster: updatedRoster };
+    });
+  };
+
+  const collectEditableMarkEntries = (onlySubjectId = null) => {
+    const lockedSubIds = new Set(
+      (matrixData.subjects || [])
+        .filter(s => ['APPROVED', 'PUBLISHED'].includes((s.paper_status || '').toUpperCase()))
+        .map(s => s.id)
+    );
+    const markEntries = [];
+    matrixData.roster.forEach(st => {
+      Object.entries(st.marks || {}).forEach(([subId, m]) => {
+        if (onlySubjectId && subId !== onlySubjectId) return;
+        if (lockedSubIds.has(subId)) return;
+        const status = (m.entry_status || (m.obtained !== null && m.obtained !== undefined ? 'ENTERED' : 'PENDING')).toUpperCase();
+        if (status === 'NOT_APPLICABLE') return;
+        if (status === 'ENTERED' && (m.obtained === null || m.obtained === undefined || m.obtained === '')) {
+          return;
+        }
+        markEntries.push({
+          student_id: st.student_id,
+          subject_id: subId,
+          paper_id: m.paper_id || null,
+          marks_obtained: status === 'ENTERED' ? parseFloat(m.obtained) : null,
+          max_marks: parseFloat(m.max_marks || m.max) || 100,
+          entry_status: status,
+          expected_updated_at: m.updated_at || null,
+        });
+      });
+    });
+    return markEntries;
+  };
+
   const handleSaveMarksMatrix = async () => {
     if (!selectedExamId) return;
     setSavingMarks(true);
     setMarksSuccess(false);
 
     try {
-      const markEntries = [];
-      matrixData.roster.forEach(st => {
-        Object.entries(st.marks || {}).forEach(([subId, m]) => {
-          markEntries.push({
-            student_id: st.student_id,
-            subject_id: subId,
-            marks_obtained: parseFloat(m.obtained) || 0,
-            max_marks: parseFloat(m.max) || 100,
-          });
-        });
-      });
+      const markEntries = collectEditableMarkEntries();
+
+      if (markEntries.length === 0) {
+        alert('No editable marks to save.');
+        return;
+      }
 
       await api.saveBatchMarks({
-        school_id: schoolId,
         exam_id: selectedExamId,
         marks: markEntries,
       });
 
       setMarksSuccess(true);
+      await loadMarksMatrix();
       setTimeout(() => setMarksSuccess(false), 3000);
     } catch (e) {
-      alert('Failed to sync marks');
+      alert(e.message || 'Failed to save marks draft');
     } finally {
       setSavingMarks(false);
+    }
+  };
+
+  const handleSubmitClassReady = async () => {
+    if (!selectedExamId || !grade || !section) return;
+    try {
+      const markEntries = collectEditableMarkEntries();
+      if (markEntries.length > 0) {
+        await api.saveBatchMarks({ exam_id: selectedExamId, marks: markEntries });
+      }
+      const res = await api.submitClassReadyPapers(selectedExamId, grade, section);
+      alert(`Submitted ${res.submitted_count} complete subject(s) for review.${res.skipped_incomplete?.length ? ` (${res.skipped_incomplete.length} skipped due to pending marks)` : ''}`);
+      await loadMarksMatrix();
+    } catch (e) {
+      alert(e.message || 'Failed to submit class papers');
+    }
+  };
+
+  const handleSubmitPaperForReview = async (paperId, subjectName) => {
+    if (!selectedExamId || !paperId) return;
+    try {
+      const subObj = (matrixData.subjects || []).find(s => s.paper_id === paperId);
+      const markEntries = collectEditableMarkEntries(subObj?.id || null);
+      if (markEntries.length > 0) {
+        await api.saveBatchMarks({ exam_id: selectedExamId, marks: markEntries });
+      }
+      await api.submitExamPaper(selectedExamId, paperId);
+      alert(`Saved & submitted "${subjectName}" marks for Admin review.`);
+      await loadMarksMatrix();
+    } catch (e) {
+      alert(e.message || 'Failed to submit paper for review');
     }
   };
 
@@ -403,10 +663,10 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
               </span>
               <span style={{ fontSize: '12px', opacity: 0.8 }}>Class 10-A Session Lead</span>
             </div>
-            <h2 style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', margin: 0 }}>
+            <h2 style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', margin: 0, color: '#ffffff' }}>
               {user?.full_name || 'Educator'} • Workspace
             </h2>
-            <div style={{ fontSize: '13px', opacity: 0.85, marginTop: '4px' }}>
+            <div style={{ fontSize: '13px', opacity: 0.9, marginTop: '4px', color: '#e2e8f0' }}>
               {user?.school_name || 'Technula EduFlow School'}
             </div>
           </div>
@@ -430,59 +690,6 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
             </span>
           </div>
         </div>
-
-        {/* 6 Core Educator Workflows */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-          gap: '8px',
-          marginTop: '20px',
-          paddingTop: '16px',
-          borderTop: '1px solid rgba(255,255,255,0.15)',
-        }}>
-          {[
-            { id: 'attendance', label: 'Daily Attendance', icon: <Calendar size={15} /> },
-            { id: 'diary', label: 'Class Diary', icon: <Edit3 size={15} /> },
-            { id: 'insights', label: 'Class Insights', icon: <BarChart3 size={15} /> },
-            { id: 'datesheet', label: 'Datesheet', icon: <CalendarDays size={15} /> },
-            { id: 'activities', label: 'Activities', icon: <Sparkles size={15} /> },
-            { id: 'gallery', label: 'School Gallery', icon: <Camera size={15} /> },
-            { id: 'gatepass', label: 'Class Gate Pass', icon: <ShieldAlert size={15} /> },
-            { id: 'schedule', label: "Today's Schedule", icon: <Clock size={15} /> },
-            { id: 'homework', label: 'Homework Diary', icon: <BookOpen size={15} /> },
-            { id: 'leaves', label: 'Leave Requests', icon: <FileCheck size={15} /> },
-            { id: 'marks', label: 'Gradebook & Marks', icon: <BarChart3 size={15} /> },
-            { id: 'feedback', label: 'Evaluation Remarks', icon: <Award size={15} /> },
-            { id: 'messages', label: 'Parent Messages', icon: <MessageSquare size={15} /> },
-          ].map((tab) => {
-            const isActive = activeSubTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveSubTab(tab.id)}
-                style={{
-                  padding: '9px 12px',
-                  borderRadius: '10px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontWeight: 700,
-                  fontSize: '12px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '6px',
-                  background: isActive ? '#ffffff' : 'rgba(255,255,255,0.12)',
-                  color: isActive ? 'var(--primary)' : '#ffffff',
-                  transition: 'all 0.2s',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {tab.icon} {tab.label}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       {/* ══════════════════════════════════════════
@@ -490,6 +697,23 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
       ══════════════════════════════════════════ */}
       {activeSubTab === 'attendance' && (
         <div>
+          {!loadingAuthorizedClasses && authorizedAttendanceClasses.length === 0 ? (
+            <div className="tech-card" style={{ padding: '32px', textAlign: 'center', marginBottom: '20px' }}>
+              <ShieldAlert size={36} color="#ef4444" style={{ margin: '0 auto 12px' }} />
+              <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '6px' }}>
+                No Daily Attendance Class Assigned
+              </h3>
+              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', maxWidth: '460px', margin: '0 auto' }}>
+                You do not currently have an active Class Teacher assignment for daily attendance. Subject teacher assignments do not grant class-wide daily attendance permissions.
+              </p>
+            </div>
+          ) : (
+          <>
+          {attendanceError && (
+            <div style={{ padding: '12px 16px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '10px', color: '#b91c1c', fontSize: '13px', fontWeight: 600, marginBottom: '14px' }}>
+              {attendanceError}
+            </div>
+          )}
           {/* Controls Bar */}
           <div className="tech-card" style={{
             padding: '16px 20px',
@@ -500,16 +724,16 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
             flexWrap: 'wrap',
             gap: '14px',
           }}>
-            {assignedClasses.length > 0 && (
+            {authorizedAttendanceClasses.length > 0 && (
               <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', paddingBottom: '10px', borderBottom: '1px solid #f1f5f9', marginBottom: '6px' }}>
                 <span style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)' }}>
-                  Assigned Classes:
+                  Authorized Classes:
                 </span>
-                {assignedClasses.map((ac, idx) => {
+                {authorizedAttendanceClasses.map((ac, idx) => {
                   const isSelected = ac.grade === grade && ac.section === section;
                   return (
                     <button
-                      key={ac.id || idx}
+                      key={`${ac.grade}-${ac.section}-${idx}`}
                       type="button"
                       onClick={() => { setGrade(ac.grade); setSection(ac.section); }}
                       style={{
@@ -534,7 +758,7 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                         padding: '1px 5px',
                         borderRadius: '4px',
                       }}>
-                        {ac.role_type === 'ClassTeacher' ? 'Class Teacher' : (ac.subject_name || 'Subject')}
+                        {attendanceSchoolWide ? 'School Admin' : 'Class Teacher'}
                       </span>
                     </button>
                   );
@@ -549,11 +773,18 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                 </label>
                 <select
                   value={grade}
-                  onChange={(e) => setGrade(e.target.value)}
+                  onChange={(e) => {
+                    const nextGrade = e.target.value;
+                    setGrade(nextGrade);
+                    const matchingSections = authorizedAttendanceClasses.filter((c) => c.grade === nextGrade).map((c) => c.section);
+                    if (matchingSections.length > 0 && !matchingSections.includes(section)) {
+                      setSection(matchingSections[0]);
+                    }
+                  }}
                   className="form-input"
-                  style={{ width: '95px', height: '36px', fontSize: '13px', fontWeight: 700 }}
+                  style={{ width: '110px', height: '36px', fontSize: '13px', fontWeight: 700 }}
                 >
-                  {['6', '7', '8', '9', '10', '11', '12'].map(g => (
+                  {[...new Set(authorizedAttendanceClasses.map((c) => c.grade))].map(g => (
                     <option key={g} value={g}>Grade {g}</option>
                   ))}
                 </select>
@@ -567,9 +798,9 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                   value={section}
                   onChange={(e) => setSection(e.target.value)}
                   className="form-input"
-                  style={{ width: '75px', height: '36px', fontSize: '13px', fontWeight: 700 }}
+                  style={{ width: '80px', height: '36px', fontSize: '13px', fontWeight: 700 }}
                 >
-                  {['A', 'B', 'C', 'D'].map(s => (
+                  {[...new Set(authorizedAttendanceClasses.filter((c) => c.grade === grade).map((c) => c.section))].map(s => (
                     <option key={s} value={s}>{s}</option>
                   ))}
                 </select>
@@ -808,6 +1039,8 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
               })}
             </div>
           </div>
+          </>
+          )}
         </div>
       )}
 
@@ -825,27 +1058,133 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
             gap: '14px',
           }}>
             <div>
-              <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Grade 10-A Examination Marks Grid
-              </h3>
-              <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-                Real-time gradebook entry with live letter-grade calculation and risk synchronization.
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
+                  Class {grade}-{section} • Enter Marks
+                </h3>
+                {matrixData.authorization_role && (
+                  <span className="pill pill-primary" style={{ fontSize: '11px' }}>
+                    {matrixData.authorization_role === 'ClassTeacher' ? 'Class Teacher (All Subjects)' : (matrixData.authorization_role === 'SubjectTeacher' ? 'Subject Teacher' : matrixData.authorization_role)}
+                  </span>
+                )}
+              </div>
+              <p style={{ color: 'var(--text-secondary)', fontSize: '13px', margin: '4px 0 0' }}>
+                Save draft marks (Pending / Entered / Absent / Exempted) and submit completed subjects for approval.
               </p>
             </div>
 
-            <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
-              <div>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              {authorizedMarksScope.length > 0 && (
                 <select
-                  value={selectedExamId}
-                  onChange={(e) => setSelectedExamId(e.target.value)}
+                  value={`${grade}::${section}`}
+                  onChange={(e) => {
+                    const [g, s] = e.target.value.split('::');
+                    setGrade(g);
+                    setSection(s);
+                  }}
                   className="form-input"
                   style={{ height: '38px', fontSize: '13px', fontWeight: 600 }}
+                  title="My Classes"
                 >
-                  {exams.map(ex => (
-                    <option key={ex.id} value={ex.id}>{ex.name} ({ex.term})</option>
+                  {Array.from(new Map(authorizedMarksScope.map(a => [`${a.grade}::${a.section}`, a])).values()).map(a => (
+                    <option key={`${a.grade}-${a.section}`} value={`${a.grade}::${a.section}`}>
+                      Class {a.grade}-{a.section} ({a.role_type === 'ClassTeacher' ? 'Class Teacher' : 'Subject'})
+                    </option>
                   ))}
                 </select>
-              </div>
+              )}
+
+              <select
+                value={selectedExamId}
+                onChange={(e) => setSelectedExamId(e.target.value)}
+                className="form-input"
+                style={{ height: '38px', fontSize: '13px', fontWeight: 600 }}
+                title="My Examinations"
+              >
+                {exams.map(ex => (
+                  <option key={ex.id} value={ex.id}>{ex.name} ({ex.academic_year || ex.term})</option>
+                ))}
+              </select>
+
+              <button
+                onClick={loadMarksMatrix}
+                className="btn-secondary"
+                style={{ fontSize: '13px', padding: '9px 12px' }}
+                title="Refresh latest marks"
+              >
+                Refresh
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = [['admission_no', 'roll_no', 'student_name', 'subject_code', 'subject_name', 'marks_obtained', 'remarks']];
+                  (matrixData.roster || []).forEach((st) => {
+                    (matrixData.subjects || []).forEach((sub) => {
+                      const m = st.marks?.[sub.id] || {};
+                      if ((m.entry_status || '').toUpperCase() === 'NOT_APPLICABLE') return;
+                      const score = m.entry_status === 'ABSENT' ? 'AB' : (m.entry_status === 'EXEMPTED' ? 'EX' : (m.obtained ?? ''));
+                      rows.push([
+                        st.admission_no || '',
+                        st.roll_no ?? '',
+                        `"${String(st.name || '').replace(/"/g, '""')}"`,
+                        sub.code || '',
+                        `"${String(sub.name || '').replace(/"/g, '""')}"`,
+                        score,
+                        `"${String(m.remarks || '').replace(/"/g, '""')}"`,
+                      ]);
+                    });
+                  });
+                  const blob = new Blob([rows.map((r) => r.join(',')).join('\n')], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `marks_${grade}_${section}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="btn-secondary"
+                style={{ fontSize: '13px', padding: '9px 12px' }}
+                title="Download CSV template for this class"
+              >
+                CSV Template
+              </button>
+
+              <label
+                className="btn-secondary"
+                style={{ fontSize: '13px', padding: '9px 12px', cursor: 'pointer', margin: 0 }}
+                title="Upload CSV or Excel (.xlsx) marks sheet"
+              >
+                Upload CSV/Excel
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file || !selectedExamId) return;
+                    try {
+                      setSavingMarks(true);
+                      const fd = new FormData();
+                      fd.append('exam_id', selectedExamId);
+                      fd.append('grade', grade);
+                      fd.append('section', section);
+                      if (matrixData.subjects?.length === 1) {
+                        fd.append('subject_id', matrixData.subjects[0].id);
+                      }
+                      fd.append('file', file);
+                      const res = await api.importMarksSheet(fd);
+                      await loadMarksMatrix();
+                      alert(`Imported ${res.saved_count} mark record(s).${res.skipped_count ? ` (${res.skipped_count} row(s) skipped)` : ''}`);
+                    } catch (err) {
+                      alert(err.message || 'Failed to import marks file');
+                    } finally {
+                      setSavingMarks(false);
+                    }
+                  }}
+                />
+              </label>
 
               <button
                 onClick={handleSaveMarksMatrix}
@@ -854,10 +1193,45 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                 style={{ fontSize: '13px', padding: '9px 18px' }}
               >
                 <Save size={15} />
-                {savingMarks ? 'Saving...' : 'Sync & Publish Marks'}
+                {savingMarks ? 'Saving...' : 'Save Draft'}
               </button>
+
+              {['ClassTeacher', 'Admin'].includes(matrixData.authorization_role) && matrixData.subjects?.some(s => s.paper_id && !['SUBMITTED', 'APPROVED', 'PUBLISHED'].includes(s.paper_status)) && (
+                <button
+                  onClick={handleSubmitClassReady}
+                  className="btn-secondary"
+                  style={{ fontSize: '13px', padding: '9px 14px' }}
+                >
+                  Submit Ready Subjects
+                </button>
+              )}
             </div>
           </div>
+
+          {matrixData.subjects?.some(s => s.paper_id) && (
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '16px' }}>
+              {matrixData.subjects.filter(s => s.paper_id).map(sub => (
+                <div key={sub.paper_id} style={{
+                  padding: '8px 12px', borderRadius: '8px', border: '1px solid #e2e8f0',
+                  background: sub.paper_status === 'RETURNED' ? '#fef2f2' : '#f8fafc',
+                  fontSize: '12px', display: 'flex', alignItems: 'center', gap: '8px'
+                }}>
+                  <span style={{ fontWeight: 700 }}>{sub.name}</span>
+                  <span className="pill pill-primary" style={{ fontSize: '10px' }}>{sub.paper_status}</span>
+                  {sub.return_reason && <span style={{ color: '#b91c1c' }}>({sub.return_reason})</span>}
+                  {!['SUBMITTED', 'APPROVED', 'PUBLISHED'].includes(sub.paper_status) && (
+                    <button
+                      onClick={() => handleSubmitPaperForReview(sub.paper_id, sub.name)}
+                      className="btn-secondary"
+                      style={{ padding: '3px 8px', fontSize: '11px' }}
+                    >
+                      Submit for Review
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
 
           {marksSuccess && (
             <div style={{
@@ -872,7 +1246,7 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
               alignItems: 'center',
               gap: '8px',
             }}>
-              <CheckCircle2 size={18} /> Marks synchronized across databases and updated on Student Report Cards!
+              <CheckCircle2 size={18} /> Marks draft saved! Submit paper for Admin verification when complete.
             </div>
           )}
 
@@ -884,8 +1258,8 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                   <th style={{ width: '5%' }}>Roll</th>
                   <th style={{ width: '20%' }}>Student Name</th>
                   {matrixData.subjects.map(sub => (
-                    <th key={sub.id} style={{ textAlign: 'center', minWidth: '85px' }}>
-                      {sub.name.split(' ')[0]}
+                    <th key={sub.id} style={{ textAlign: 'center', minWidth: '130px' }}>
+                      {sub.name.split(' ')[0]} <span style={{ fontWeight: 400, fontSize: '11px' }}>/{sub.max_marks || 100}</span>
                     </th>
                   ))}
                   <th style={{ width: '10%', textAlign: 'center' }}>Total %</th>
@@ -895,14 +1269,17 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                 {matrixData.roster.map((st) => {
                   let totalObt = 0;
                   let totalMax = 0;
+                  let enteredCnt = 0;
                   matrixData.subjects.forEach(sub => {
                     const m = st.marks?.[sub.id];
-                    if (m) {
+                    const es = (m?.entry_status || 'PENDING').toUpperCase();
+                    if (m && es === 'ENTERED' && m.obtained !== null && m.obtained !== undefined) {
+                      enteredCnt += 1;
                       totalObt += parseFloat(m.obtained) || 0;
-                      totalMax += parseFloat(m.max) || 100;
+                      totalMax += parseFloat(m.max_marks || m.max || sub.max_marks) || 100;
                     }
                   });
-                  const overallPct = totalMax > 0 ? (totalObt / totalMax * 100).toFixed(1) : '0.0';
+                  const overallPct = (enteredCnt > 0 && totalMax > 0) ? (totalObt / totalMax * 100).toFixed(1) : null;
 
                   return (
                     <tr key={st.student_id}>
@@ -919,36 +1296,92 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                       </td>
 
                       {matrixData.subjects.map(sub => {
-                        const m = st.marks?.[sub.id] || { obtained: 0, max: 100 };
+                        const maxM = sub.max_marks || 100;
+                        const m = st.marks?.[sub.id] || { obtained: null, max_marks: maxM, entry_status: 'PENDING' };
+                        const es = (m.entry_status || 'PENDING').toUpperCase();
+                        const locked = ['APPROVED', 'PUBLISHED'].includes((sub.paper_status || '').toUpperCase());
+                        if (es === 'NOT_APPLICABLE') {
+                          return (
+                            <td key={sub.id} style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '11.5px' }}>
+                              Not Applicable
+                            </td>
+                          );
+                        }
+                        const isAbsent = es === 'ABSENT';
+                        const isExempt = es === 'EXEMPTED';
                         return (
                           <td key={sub.id} style={{ textAlign: 'center' }}>
-                            <input
-                              type="number"
-                              min="0"
-                              max="100"
-                              value={m.obtained}
-                              onChange={(e) => handleScoreChange(st.student_id, sub.id, e.target.value)}
-                              className="form-input"
-                              style={{
-                                width: '65px',
-                                textAlign: 'center',
-                                padding: '4px 6px',
-                                fontSize: '13px',
-                                fontWeight: 700,
-                                margin: '0 auto',
-                              }}
-                            />
+                            <div style={{ display: 'flex', gap: '5px', justifyContent: 'center', alignItems: 'center' }}>
+                              {isAbsent ? (
+                                <span className="pill pill-rose" style={{ fontSize: '11px', fontWeight: 700, minWidth: '64px', justifyContent: 'center' }}>
+                                  Absent
+                                </span>
+                              ) : isExempt ? (
+                                <span className="pill pill-amber" style={{ fontSize: '11px', fontWeight: 700, minWidth: '64px', justifyContent: 'center' }}>
+                                  Exempt
+                                </span>
+                              ) : (
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max={maxM}
+                                  disabled={locked}
+                                  placeholder="Pending"
+                                  value={m.obtained ?? ''}
+                                  onChange={(e) => handleScoreChange(st.student_id, sub.id, e.target.value, maxM)}
+                                  className="form-input"
+                                  style={{
+                                    width: '74px',
+                                    textAlign: 'center',
+                                    padding: '5px 6px',
+                                    fontSize: '13px',
+                                    fontWeight: 700,
+                                  }}
+                                />
+                              )}
+                              {!locked && (
+                                <button
+                                  type="button"
+                                  title={isAbsent ? 'Clear Absent (set Pending)' : 'Mark Absent'}
+                                  onClick={() => handleEntryStatusChange(st.student_id, sub.id, isAbsent ? 'PENDING' : 'ABSENT')}
+                                  style={{
+                                    padding: '5px 8px',
+                                    borderRadius: '6px',
+                                    border: `1px solid ${isAbsent ? '#dc2626' : '#cbd5e1'}`,
+                                    background: isAbsent ? '#fee2e2' : '#f8fafc',
+                                    color: isAbsent ? '#b91c1c' : '#475569',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {isAbsent ? 'Undo AB' : 'Absent'}
+                                </button>
+                              )}
+                            </div>
+                            {m.updated_by_name && (
+                              <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                By {m.updated_by_name}
+                              </div>
+                            )}
                           </td>
                         );
                       })}
 
                       <td style={{ textAlign: 'center' }}>
-                        <span
-                          className={`pill ${parseFloat(overallPct) >= 75 ? 'pill-emerald' : (parseFloat(overallPct) >= 50 ? 'pill-primary' : 'pill-rose')}`}
-                          style={{ fontWeight: 800 }}
-                        >
-                          {overallPct}%
-                        </span>
+                        {overallPct !== null ? (
+                          <span
+                            className={`pill ${parseFloat(overallPct) >= 75 ? 'pill-emerald' : (parseFloat(overallPct) >= 50 ? 'pill-primary' : 'pill-rose')}`}
+                            style={{ fontWeight: 800 }}
+                          >
+                            {overallPct}%
+                          </span>
+                        ) : (
+                          <span className="pill" style={{ background: '#fef3c7', color: '#92400e', fontWeight: 700 }}>
+                            Pending
+                          </span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -956,6 +1389,176 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {/* ══════════════════════════════════════════
+          PWA TAB: EXAM RESULTS (ALL STUDENTS)
+      ══════════════════════════════════════════ */}
+      {activeSubTab === 'results' && (
+        <div className="tech-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
+                  Examination Results
+                </h3>
+                {resultsExamMeta && (
+                  <span className={`pill ${resultsExamMeta.is_published ? 'pill-emerald' : 'pill-amber'}`} style={{ fontSize: '11px' }}>
+                    {resultsExamMeta.is_published ? 'Published' : (resultsExamMeta.lifecycle_status || 'In Progress')}
+                  </span>
+                )}
+              </div>
+              <p style={{ color: 'var(--text-secondary)', fontSize: '13px', margin: '4px 0 0' }}>
+                View results for all students across classes or filter by class and section.
+              </p>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                value={selectedExamId}
+                onChange={(e) => setSelectedExamId(e.target.value)}
+                className="form-input"
+                style={{ height: '38px', fontSize: '13px', fontWeight: 600 }}
+              >
+                {exams.map(ex => (
+                  <option key={ex.id} value={ex.id}>{ex.name} ({ex.academic_year || ex.term})</option>
+                ))}
+              </select>
+
+              <select
+                value={resultsGradeFilter}
+                onChange={(e) => setResultsGradeFilter(e.target.value)}
+                className="form-input"
+                style={{ height: '38px', fontSize: '13px', width: '130px' }}
+              >
+                <option value="">All Classes</option>
+                {(resultsExamMeta?.applicable_grades || []).map(g => (
+                  <option key={g} value={g}>Class {g}</option>
+                ))}
+              </select>
+
+              <select
+                value={resultsSectionFilter}
+                onChange={(e) => setResultsSectionFilter(e.target.value)}
+                className="form-input"
+                style={{ height: '38px', fontSize: '13px', width: '130px' }}
+              >
+                <option value="">All Sections</option>
+                {(resultsExamMeta?.applicable_sections || []).map(s => (
+                  <option key={s} value={s}>Section {s}</option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={loadExamResults}
+                className="btn-secondary"
+                style={{ fontSize: '13px', padding: '8px 14px' }}
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {loadingResults ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Loading student results...</div>
+          ) : resultsData.length === 0 ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>No exam created or student results found for this class/section.</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="tech-table">
+                <thead>
+                  <tr>
+                    <th>Roll</th>
+                    <th>Student</th>
+                    <th>Class</th>
+                    <th style={{ textAlign: 'center' }}>Score</th>
+                    <th style={{ textAlign: 'center' }}>Percentage</th>
+                    <th style={{ textAlign: 'center' }}>Grade</th>
+                    <th style={{ textAlign: 'center' }}>Status</th>
+                    <th style={{ textAlign: 'right' }}>Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {resultsData.map((r) => {
+                    const isExpanded = expandedResultId === r.student_id;
+                    return (
+                      <React.Fragment key={r.student_id}>
+                        <tr>
+                          <td style={{ fontWeight: 700, color: 'var(--text-muted)' }}>#{r.roll_no || '-'}</td>
+                          <td>
+                            <div style={{ fontWeight: 700 }}>{r.name}</div>
+                            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{r.admission_no}</div>
+                          </td>
+                          <td>{r.grade}-{r.section}</td>
+                          <td style={{ textAlign: 'center', fontWeight: 700 }}>
+                            {r.total_obtained !== null && r.total_obtained !== undefined ? `${r.total_obtained} / ${r.total_max}` : 'Pending'}
+                          </td>
+                          <td style={{ textAlign: 'center', fontWeight: 700 }}>
+                            {r.percentage !== null && r.percentage !== undefined ? `${r.percentage}%` : '-'}
+                          </td>
+                          <td style={{ textAlign: 'center', fontWeight: 700 }}>{r.grade_letter}</td>
+                          <td style={{ textAlign: 'center' }}>
+                            <span className={`pill ${r.result_status === 'PASS' ? 'pill-emerald' : r.result_status === 'FAIL' ? 'pill-rose' : 'pill-amber'}`}>
+                              {r.result_status}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            <div style={{ display: 'inline-flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ fontSize: '11px', padding: '4px 10px' }}
+                                onClick={() => setExpandedResultId(isExpanded ? null : r.student_id)}
+                              >
+                                {isExpanded ? 'Hide' : 'Subjects'}
+                              </button>
+                              {onOpenReportCard && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ fontSize: '11px', padding: '4px 10px' }}
+                                  onClick={() => onOpenReportCard(r.student_id, r.name, selectedExamId)}
+                                >
+                                  Report Card
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                        {isExpanded && (
+                          <tr>
+                            <td colSpan={8} style={{ background: '#f8fafc', padding: '12px 16px' }}>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                                {(r.subjects || []).map((sub) => (
+                                  <div
+                                    key={sub.subject_id}
+                                    style={{
+                                      padding: '6px 10px',
+                                      borderRadius: '8px',
+                                      background: '#fff',
+                                      border: '1px solid #e2e8f0',
+                                      fontSize: '12px',
+                                    }}
+                                  >
+                                    <strong>{sub.subject_name}:</strong>{' '}
+                                    {sub.entry_status === 'ENTERED'
+                                      ? `${sub.marks_obtained}/${sub.max_marks} (${sub.grade_letter})`
+                                      : sub.entry_status}
+                                  </div>
+                                ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -1046,6 +1649,11 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
                     <Sparkles size={14} className={generatingAi ? 'animate-spin' : ''} />
                     {generatingAi ? 'Generating...' : 'Auto-Generate Remarks'}
                   </button>
+                </div>
+
+                {/* Authorized Student Progress Analytics */}
+                <div style={{ marginBottom: '18px' }}>
+                  <StudentProgressAnalytics studentId={selectedStudent.student_id} />
                 </div>
 
                 {feedbackSuccess && (
@@ -1397,198 +2005,30 @@ export default function TeacherPWA({ user, onOpenReportCard, initialSubTab = 'at
           PWA TAB: CLASS INSIGHTS (Feature 8)
       ══════════════════════════════════════════ */}
       {activeSubTab === 'insights' && (
-        <div>
-          {/* Exam Filter Header */}
-          <div className="tech-card" style={{
-            padding: '16px 20px',
-            marginBottom: '20px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '12px',
-          }}>
-            <div>
-              <h3 style={{ fontSize: '17px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Subject Performance Heatmap & Outlier Detection
-              </h3>
-              <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                Grade {grade}-{section} • Real-time Class Scorecard & Benchmark Analysis
-              </p>
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <select
-                value={selectedExamId}
-                onChange={(e) => setSelectedExamId(e.target.value)}
-                className="form-input"
-                style={{ height: '36px', fontSize: '13px' }}
-              >
-                {exams.map(ex => (
-                  <option key={ex.id} value={ex.id}>{ex.name}</option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={loadClassInsights}
-                className="btn-secondary"
-                style={{ height: '36px', padding: '0 14px' }}
-              >
-                <RefreshCw size={14} className={loadingInsights ? 'animate-spin' : ''} />
-              </button>
-            </div>
-          </div>
-
-          {loadingInsights ? (
-            <div style={{ textAlign: 'center', padding: '60px', color: 'var(--text-muted)' }}>Loading class insights...</div>
-          ) : !insightsData || (!insightsData.subjects?.length && !insightsData.students_needing_attention?.length) ? (
-            <div className="tech-card" style={{ textAlign: 'center', padding: '60px', color: 'var(--text-muted)' }}>
-              <BarChart3 size={36} style={{ opacity: 0.3, margin: '0 auto 12px' }} />
-              <h4 style={{ color: 'var(--text-primary)', marginBottom: '4px' }}>No Marks Data Available</h4>
-              <p style={{ fontSize: '13px' }}>No marks entered yet for Grade {grade}-{section} for the selected examination.</p>
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              {/* Subject Cards Grid */}
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                gap: '16px',
-              }}>
-                {insightsData.subjects.map(sub => {
-                  const isAboveSchool = sub.class_avg_pct >= sub.school_avg_pct;
-                  return (
-                    <div
-                      key={sub.subject_id}
-                      className="tech-card"
-                      style={{ padding: '18px', borderTop: `4px solid ${sub.class_avg_pct >= 60 ? '#10b981' : '#f59e0b'}` }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px' }}>
-                        <div>
-                          <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                            {sub.subject_name}
-                          </div>
-                          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            School Benchmark: {sub.school_avg_pct}%
-                          </div>
-                        </div>
-                        <div style={{
-                          fontSize: '18px',
-                          fontWeight: 800,
-                          color: sub.class_avg_pct >= 60 ? '#10b981' : '#f59e0b',
-                        }}>
-                          {sub.class_avg_pct}%
-                        </div>
-                      </div>
-
-                      {/* Metric pills */}
-                      <div style={{ display: 'flex', gap: '6px', marginBottom: '12px' }}>
-                        <span className="pill pill-emerald" style={{ fontSize: '11px' }}>
-                          Pass: {sub.pass_pct}%
-                        </span>
-                        <span className="pill pill-indigo" style={{ fontSize: '11px' }}>
-                          Distinction: {sub.distinction_pct}%
-                        </span>
-                        <span className={`pill ${isAboveSchool ? 'pill-emerald' : 'pill-rose'}`} style={{ fontSize: '11px' }}>
-                          {isAboveSchool ? `+${(sub.class_avg_pct - sub.school_avg_pct).toFixed(1)}% vs School` : `${(sub.class_avg_pct - sub.school_avg_pct).toFixed(1)}% vs School`}
-                        </span>
-                      </div>
-
-                      {/* Top & lowest */}
-                      <div style={{ background: '#f8fafc', padding: '8px 10px', borderRadius: '6px', fontSize: '11.5px', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        <div>🥇 Top: <strong>{sub.top_student}</strong> ({sub.top_score}%)</div>
-                        <div>🔻 Lowest: <strong>{sub.lowest_student}</strong> ({sub.lowest_score}%)</div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Parallel Sections Comparison */}
-              {insightsData.section_comparison && insightsData.section_comparison.length > 1 && (
-                <div className="tech-card" style={{ padding: '20px' }}>
-                  <h4 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '12px' }}>
-                    Section Benchmark Comparison (Grade {grade})
-                  </h4>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
-                    {insightsData.section_comparison.map(sec => (
-                      <div
-                        key={sec.section}
-                        style={{
-                          padding: '12px 16px',
-                          borderRadius: '8px',
-                          background: sec.is_current ? 'var(--primary-light)' : '#f8fafc',
-                          border: `1.5px solid ${sec.is_current ? 'var(--primary)' : '#e2e8f0'}`,
-                        }}
-                      >
-                        <div style={{ fontSize: '13px', fontWeight: 700, color: sec.is_current ? 'var(--primary)' : 'var(--text-primary)' }}>
-                          {sec.class_label} {sec.is_current ? '(Your Class)' : ''}
-                        </div>
-                        <div style={{ fontSize: '20px', fontWeight: 800, color: 'var(--text-primary)', margin: '4px 0' }}>
-                          {sec.average_percentage}%
-                        </div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                          {sec.student_count} Enrolled Students
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Students Needing Attention */}
-              <div className="tech-card" style={{ padding: '20px' }}>
-                <h4 style={{ fontSize: '15px', fontWeight: 800, color: '#ef4444', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                  <AlertCircle size={16} color="#ef4444" /> Students Needing Immediate Remedial Attention ({insightsData.students_needing_attention.length})
-                </h4>
-                <p style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '14px' }}>
-                  Students scoring in the bottom quartile or under 40% in key subjects.
-                </p>
-
-                {insightsData.students_needing_attention.length === 0 ? (
-                  <div style={{ padding: '20px', textAlign: 'center', color: 'var(--accent-emerald)', fontWeight: 700 }}>
-                    🎉 No students currently in the critical intervention zone! All students scoring above 45%.
-                  </div>
-                ) : (
-                  <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
-                      <thead>
-                        <tr style={{ borderBottom: '2px solid #e2e8f0', textAlign: 'left', color: 'var(--text-secondary)' }}>
-                          <th style={{ padding: '8px' }}>Roll</th>
-                          <th style={{ padding: '8px' }}>Student Name</th>
-                          <th style={{ padding: '8px' }}>Overall %</th>
-                          <th style={{ padding: '8px' }}>Weak Subjects</th>
-                          <th style={{ padding: '8px' }}>Recommended Intervention</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {insightsData.students_needing_attention.map(st => (
-                          <tr key={st.student_id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                            <td style={{ padding: '10px 8px', fontWeight: 700 }}>{st.roll_no}</td>
-                            <td style={{ padding: '10px 8px', fontWeight: 700, color: 'var(--text-primary)' }}>{st.student_name}</td>
-                            <td style={{ padding: '10px 8px', fontWeight: 800, color: '#ef4444' }}>{st.overall_percentage}%</td>
-                            <td style={{ padding: '10px 8px' }}>
-                              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                                {st.weak_subjects.map((sub, i) => (
-                                  <span key={i} className="pill pill-rose" style={{ fontSize: '10.5px' }}>{sub}</span>
-                                ))}
-                              </div>
-                            </td>
-                            <td style={{ padding: '10px 8px', fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                              {st.recommended_intervention}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
+        <TeacherAnalyticsDashboard
+          data={aiPerformance}
+          loading={loadingInsights}
+          viewMode={insightsViewMode}
+          setViewMode={setInsightsViewMode}
+          academicYear={insightsAcademicYear}
+          setAcademicYear={setInsightsAcademicYear}
+          grade={grade}
+          setGrade={setGrade}
+          section={section}
+          setSection={setSection}
+          selectedExamId={selectedExamId}
+          setSelectedExamId={setSelectedExamId}
+          selectedSubjectId={insightsSubjectId}
+          setSelectedSubjectId={setInsightsSubjectId}
+          onRefresh={loadClassInsights}
+          onOpenDetailedMarks={({ grade: g, section: sec, examId }) => {
+            if (g) setGrade(g);
+            if (sec) setSection(sec);
+            if (examId) setSelectedExamId(examId);
+            setActiveSubTab('marks');
+          }}
+        />
       )}
-
       {/* ══════════════════════════════════════════
           PWA TAB: CLASS DATESHEET
       ══════════════════════════════════════════ */}

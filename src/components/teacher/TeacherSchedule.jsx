@@ -1,12 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
-import { Clock, Calendar, BookOpen, User, Sparkles, CheckCircle, ArrowRight, Layers } from 'lucide-react';
+import { Clock, Calendar, BookOpen, User, Sparkles, CheckCircle, ArrowRight, Layers, UploadCloud } from 'lucide-react';
+import TimetableManager from '../admin/TimetableManager';
 
 export default function TeacherSchedule({ schoolId, grade = '10', section = 'A', user, onSelectLecture }) {
-  const [viewMode, setViewMode] = useState('my_lectures'); // 'my_lectures' | 'class_schedule'
+  const [viewMode, setViewMode] = useState('my_lectures'); // 'my_lectures' | 'class_schedule' | 'manage_timetable'
   const [myLecturesData, setMyLecturesData] = useState(null);
   const [classScheduleData, setClassScheduleData] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [schoolSubjects, setSchoolSubjects] = useState([]);
+  const [schoolTeachers, setSchoolTeachers] = useState([]);
 
   // Load teacher's personal lectures & assigned classes
   useEffect(() => {
@@ -39,6 +42,20 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
   }
 
   const assignedClasses = myLecturesData?.assigned_classes || user?.assignments || [];
+  const isClassTeacherOfSelected = assignedClasses.some(
+    (ac) => String(ac.grade) === String(grade) && String(ac.section).toUpperCase() === String(section).toUpperCase() && ac.role_type === 'ClassTeacher'
+  );
+
+  useEffect(() => {
+    if (viewMode === 'manage_timetable' && schoolId) {
+      if (schoolSubjects.length === 0) {
+        api.getSubjects(schoolId).then((res) => setSchoolSubjects(Array.isArray(res) ? res : [])).catch(() => {});
+      }
+      if (schoolTeachers.length === 0) {
+        api.getTeachers(schoolId).then((res) => setSchoolTeachers(Array.isArray(res) ? res : [])).catch(() => {});
+      }
+    }
+  }, [viewMode, schoolId]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -106,6 +123,28 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
           >
             Class {grade}-{section} Timetable
           </button>
+          {isClassTeacherOfSelected && (
+            <button
+              type="button"
+              onClick={() => setViewMode('manage_timetable')}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '6px',
+                border: 'none',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                background: viewMode === 'manage_timetable' ? '#fff' : 'transparent',
+                color: viewMode === 'manage_timetable' ? 'var(--primary)' : 'var(--text-secondary)',
+                boxShadow: viewMode === 'manage_timetable' ? '0 1px 3px rgba(0,0,0,0.08)' : 'none',
+              }}
+            >
+              <UploadCloud size={13} /> Upload / Manage Timetable
+            </button>
+          )}
         </div>
       </div>
 
@@ -165,14 +204,16 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
         <>
           {myLecturesData?.today_lectures && myLecturesData.today_lectures.length > 0 ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '14px' }}>
-              {myLecturesData.today_lectures.map((lec) => (
+              {myLecturesData.today_lectures.map((lec) => {
+                const isBreak = lec.type && lec.type !== 'CLASS';
+                return (
                 <div
-                  key={lec.id || lec.period}
+                  key={lec.id || `${lec.period}-${lec.type}`}
                   className="tech-card"
                   style={{
                     padding: '18px',
-                    borderLeft: '4px solid var(--primary)',
-                    background: '#fff',
+                    borderLeft: `4px solid ${isBreak ? '#f59e0b' : 'var(--primary)'}`,
+                    background: isBreak ? '#fffbeb' : '#fff',
                     display: 'flex',
                     flexDirection: 'column',
                     justifyContent: 'space-between',
@@ -184,29 +225,42 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
                       <span style={{
                         fontWeight: 800,
                         fontSize: '12px',
-                        background: 'rgba(99, 91, 255, 0.1)',
-                        color: 'var(--primary)',
+                        background: isBreak ? '#fef3c7' : 'rgba(99, 91, 255, 0.1)',
+                        color: isBreak ? '#b45309' : 'var(--primary)',
                         padding: '2px 8px',
                         borderRadius: '4px',
                       }}>
-                        Period {lec.period}
+                        {isBreak ? (lec.type === 'LUNCH' ? '🍽️ Lunch' : lec.type === 'ASSEMBLY' ? '🏫 Assembly' : '☕ Break') : `Period ${lec.period}`}
                       </span>
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Clock size={12} /> {lec.time}
                       </span>
                     </div>
 
-                    <h4 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                    <h4 style={{ fontSize: '16px', fontWeight: 800, color: isBreak ? '#92400e' : 'var(--text-primary)', marginBottom: '4px' }}>
                       {lec.subject}
                     </h4>
+                    {lec.is_substitute && (
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#7c3aed', background: '#f5f3ff', padding: '3px 8px', borderRadius: '6px', marginBottom: '6px', display: 'inline-block' }}>
+                        🤖 AI Substitute Duty (covering {lec.replacing_teacher})
+                      </div>
+                    )}
+                    {lec.substituted_by && (
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#b45309', background: '#fffbeb', padding: '3px 8px', borderRadius: '6px', marginBottom: '6px', display: 'inline-block' }}>
+                        Covered today by {lec.substituted_by}
+                      </div>
+                    )}
+                    {!isBreak && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)' }}>
                       <span style={{ fontWeight: 700 }}>Class {lec.grade}-{lec.section}</span>
                       <span>•</span>
                       <span>{lec.room ? `Room ${lec.room}` : 'Classroom'}</span>
                     </div>
+                    )}
                   </div>
 
                   {/* Direct Action Buttons */}
+                  {!isBreak && (
                   <div style={{ display: 'flex', gap: '6px', paddingTop: '10px', borderTop: '1px solid #f1f5f9' }}>
                     <button
                       type="button"
@@ -233,8 +287,10 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
                       Marks
                     </button>
                   </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="tech-card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -259,20 +315,20 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
                     className="tech-card"
                     style={{
                       padding: '16px',
-                      borderLeft: `4px solid ${isBreak ? '#94a3b8' : 'var(--primary)'}`,
-                      background: isBreak ? '#f8fafc' : '#fff'
+                      borderLeft: `4px solid ${isBreak ? '#f59e0b' : 'var(--primary)'}`,
+                      background: isBreak ? '#fffbeb' : '#fff'
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                      <span style={{ fontWeight: 800, fontSize: '12px', color: 'var(--text-secondary)' }}>
-                        Period {p.period}
+                      <span style={{ fontWeight: 800, fontSize: '12px', color: isBreak ? '#b45309' : 'var(--text-secondary)' }}>
+                        {isBreak ? (p.type === 'LUNCH' ? '🍽️ Lunch' : p.type === 'ASSEMBLY' ? '🏫 Assembly' : '☕ Break') : `Period ${p.period}`}
                       </span>
                       <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                         <Clock size={12} /> {p.time}
                       </span>
                     </div>
 
-                    <div style={{ fontWeight: 800, fontSize: '15px', color: isBreak ? '#64748b' : 'var(--text-primary)' }}>
+                    <div style={{ fontWeight: 800, fontSize: '15px', color: isBreak ? '#92400e' : 'var(--text-primary)' }}>
                       {p.subject}
                     </div>
 
@@ -294,6 +350,17 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
             </div>
           )}
         </>
+      )}
+      {/* VIEW 3: CLASS TEACHER TIMETABLE UPLOAD & MANAGEMENT */}
+      {viewMode === 'manage_timetable' && isClassTeacherOfSelected && (
+        <TimetableManager
+          schoolId={schoolId}
+          teachers={schoolTeachers}
+          subjects={schoolSubjects}
+          lockedGrade={grade}
+          lockedSection={section}
+          isClassTeacherMode={true}
+        />
       )}
     </div>
   );

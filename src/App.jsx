@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { getUser, getToken, logout } from './api';
+import { api, getUser, getToken, setToken, setUser as saveStoredUser, logout } from './api';
+import { connectRealtime, disconnectRealtime } from './realtime';
+import { applySchoolTheme, resetSchoolTheme } from './utils/schoolTheme';
 import Navbar from './components/shared/Navbar';
 import LoginModal from './components/shared/LoginModal';
 import ForceResetPasswordScreen from './components/shared/ForceResetPasswordScreen';
@@ -16,7 +18,7 @@ import ExamSheetManager from './components/admin/ExamSheetManager';
 import CertificatesManager from './components/admin/CertificatesManager';
 import PTCManager from './components/admin/PTCManager';
 import GateSecurityScanner from './components/security/GateSecurityScanner';
-import { Calendar, CheckSquare, AlertTriangle, MessageSquare, Megaphone, Smartphone, ArrowLeft } from 'lucide-react';
+import { MessageSquare, Smartphone, ArrowLeft } from 'lucide-react';
 
 import PublicPrivacyPolicy from './components/public/PublicPrivacyPolicy';
 
@@ -48,21 +50,74 @@ export default function App() {
   };
 
   const [activeTab, setActiveTabRaw] = useState(() => {
-    const hash = (window.location.hash || '').replace('#', '').trim();
+    const hash = (window.location.hash || '').replace('#', '').trim().split(':')[0];
     const saved = localStorage.getItem('eduflow_active_tab');
     return hash || saved || 'default';
   });
+
+  const [adminSubTab, setAdminSubTabRaw] = useState(() => {
+    const parts = (window.location.hash || '').replace('#', '').trim().split(':');
+    if (parts[0] === 'admin_overview' && parts[1]) return parts[1];
+    return localStorage.getItem('eduflow_admin_tab') || 'home';
+  });
+
+  const [teacherSubTab, setTeacherSubTabRaw] = useState(() => {
+    const parts = (window.location.hash || '').replace('#', '').trim().split(':');
+    if ((parts[0] === 'teacher_attendance' || parts[0] === 'teacher_marks') && parts[1]) return parts[1];
+    return localStorage.getItem('eduflow_teacher_tab') || 'attendance';
+  });
+
+  const [teacherInsightsMode, setTeacherInsightsMode] = useState('classwise');
+
+  const syncHash = (tab, sub = '') => {
+    try {
+      const nextHash = sub ? `#${tab}:${sub}` : `#${tab}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState({ tab, sub }, '', nextHash);
+      }
+    } catch (e) {}
+  };
 
   const setActiveTab = (tab) => {
     setActiveTabRaw(tab);
     try {
       localStorage.setItem('eduflow_active_tab', tab);
-      window.history.replaceState(null, '', `#${tab}`);
+      const sub = tab === 'admin_overview' ? adminSubTab : ((tab === 'teacher_attendance' || tab === 'teacher_marks') ? teacherSubTab : '');
+      syncHash(tab, sub);
     } catch (e) {}
   };
 
+  const setAdminSubTab = (sub) => {
+    setAdminSubTabRaw(sub);
+    try {
+      localStorage.setItem('eduflow_admin_tab', sub);
+      syncHash('admin_overview', sub);
+    } catch (e) {}
+  };
+
+  const setTeacherSubTab = (sub) => {
+    setTeacherSubTabRaw(sub);
+    try {
+      localStorage.setItem('eduflow_teacher_tab', sub);
+      const tab = sub === 'marks' ? 'teacher_marks' : 'teacher_attendance';
+      syncHash(tab, sub);
+    } catch (e) {}
+  };
+
+  useEffect(() => {
+    const onPopState = () => {
+      const parts = (window.location.hash || '').replace('#', '').trim().split(':');
+      if (parts[0]) setActiveTabRaw(parts[0]);
+      if (parts[0] === 'admin_overview' && parts[1]) setAdminSubTabRaw(parts[1]);
+      if ((parts[0] === 'teacher_attendance' || parts[0] === 'teacher_marks') && parts[1]) setTeacherSubTabRaw(parts[1]);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const [selectedReportCard, setSelectedReportCard] = useState(null);
   const [originalSuperAdmin, setOriginalSuperAdmin] = useState(null);
+  const [originalSuperAdminToken, setOriginalSuperAdminToken] = useState(null);
 
   // Public Privacy & Data Deletion Route (Google Play Store verification compliance)
   const [viewingPrivacy, setViewingPrivacy] = useState(() => {
@@ -103,9 +158,22 @@ export default function App() {
     } else {
       setActiveTab(defaultTab);
     }
+
+    // Apply school-specific branding color (never apply to SuperAdmin)
+    if (role === 'superadmin' || !user.school_id) {
+      resetSchoolTheme();
+    } else {
+      api.getSchoolBranding()
+        .then((brand) => {
+          applySchoolTheme(brand?.brand_color);
+        })
+        .catch(() => resetSchoolTheme());
+    }
   }, [user]);
 
   const handleLogout = () => {
+    disconnectRealtime();
+    resetSchoolTheme();
     logout();
     try {
       localStorage.removeItem('eduflow_active_tab');
@@ -121,20 +189,35 @@ export default function App() {
     setSelectedReportCard({ studentId, studentName, examId });
   };
 
-  const handleImpersonateSuccess = (impersonatedUser) => {
+  const handleImpersonateSuccess = (impersonatedUser, previousToken = null) => {
     setOriginalSuperAdmin(user);
+    setOriginalSuperAdminToken(previousToken);
     setUser(impersonatedUser);
   };
 
   const handleExitImpersonation = () => {
     if (originalSuperAdmin) {
+      if (originalSuperAdminToken) {
+        setToken(originalSuperAdminToken);
+      }
+      saveStoredUser(originalSuperAdmin);
       setUser(originalSuperAdmin);
       setOriginalSuperAdmin(null);
+      setOriginalSuperAdminToken(null);
       setActiveTab('superadmin_overview');
     } else {
       window.location.reload();
     }
   };
+
+  useEffect(() => {
+    if (user && getToken()) {
+      connectRealtime();
+    } else {
+      disconnectRealtime();
+    }
+    return () => {};
+  }, [user?.id]);
 
   if (!user || !getToken()) {
     return <LoginModal onLoginSuccess={(u) => setUser(u)} onOpenPrivacy={() => setViewingPrivacy(true)} />;
@@ -187,6 +270,12 @@ export default function App() {
         onLogout={handleLogout}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        adminSubTab={adminSubTab}
+        setAdminSubTab={setAdminSubTab}
+        teacherSubTab={teacherSubTab}
+        setTeacherSubTab={setTeacherSubTab}
+        teacherInsightsMode={teacherInsightsMode}
+        setTeacherInsightsMode={setTeacherInsightsMode}
       />
 
       <main style={{ flex: 1 }}>
@@ -201,15 +290,37 @@ export default function App() {
 
         {/* Tab Views */}
         {activeTab === 'admin_overview' && !isSuperAdmin && (
-          <AdminDashboard user={user} onOpenReportCard={handleOpenReportCard} />
+          <AdminDashboard
+            user={user}
+            onOpenReportCard={handleOpenReportCard}
+            onNavigate={setActiveTab}
+            externalTab={adminSubTab}
+            onTabChange={setAdminSubTab}
+          />
         )}
 
         {activeTab === 'teacher_attendance' && (
-          <TeacherPWA user={user} onOpenReportCard={handleOpenReportCard} initialSubTab="attendance" />
+          <TeacherPWA
+            user={user}
+            onOpenReportCard={handleOpenReportCard}
+            initialSubTab={teacherSubTab}
+            externalSubTab={teacherSubTab}
+            onSubTabChange={setTeacherSubTab}
+            externalInsightsMode={teacherInsightsMode}
+            onInsightsModeChange={setTeacherInsightsMode}
+          />
         )}
 
         {activeTab === 'teacher_marks' && (
-          <TeacherPWA user={user} onOpenReportCard={handleOpenReportCard} initialSubTab="marks" />
+          <TeacherPWA
+            user={user}
+            onOpenReportCard={handleOpenReportCard}
+            initialSubTab="marks"
+            externalSubTab={teacherSubTab}
+            onSubTabChange={setTeacherSubTab}
+            externalInsightsMode={teacherInsightsMode}
+            onInsightsModeChange={setTeacherInsightsMode}
+          />
         )}
 
         {activeTab === 'parent_portal' && (
@@ -257,79 +368,6 @@ export default function App() {
           examId={selectedReportCard.examId}
           onClose={() => setSelectedReportCard(null)}
         />
-      )}
-
-      {/* PWA Bottom Navigation on Mobile */}
-      {isTeacher && (
-        <div className="pwa-bottom-bar">
-          <button
-            onClick={() => setActiveTab('teacher_attendance')}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: activeTab === 'teacher_attendance' ? 'var(--primary)' : 'var(--text-muted)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              fontSize: '11px',
-              fontWeight: 700,
-            }}
-          >
-            <CheckSquare size={20} />
-            <span>Attendance</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('teacher_marks')}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: activeTab === 'teacher_marks' ? 'var(--primary)' : 'var(--text-muted)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              fontSize: '11px',
-              fontWeight: 700,
-            }}
-          >
-            <Calendar size={20} />
-            <span>Marks</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('risk_cases')}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: activeTab === 'risk_cases' ? 'var(--primary)' : 'var(--text-muted)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              fontSize: '11px',
-              fontWeight: 700,
-            }}
-          >
-            <AlertTriangle size={20} />
-            <span>Risks</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('announcements')}
-            style={{
-              border: 'none',
-              background: 'transparent',
-              color: activeTab === 'announcements' ? 'var(--primary)' : 'var(--text-muted)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              fontSize: '11px',
-              fontWeight: 700,
-            }}
-          >
-            <Megaphone size={20} />
-            <span>Notices</span>
-          </button>
-        </div>
       )}
     </div>
   );

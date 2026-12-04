@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, API_BASE, resolveAssetUrl, getUser, setUser } from '../../api';
+import { sanitizeMobileInput, validateIndianMobile } from '../../utils/phoneValidation';
 import BarChart from '../analytics/BarChart';
 import TrendLine from '../analytics/TrendLine';
 import DonutChart from '../analytics/DonutChart';
+import StudentProgressAnalytics from '../analytics/StudentProgressAnalytics';
 import FeeManager from './FeeManager';
 import TimetableManager from './TimetableManager';
 import CalendarManager from './CalendarManager';
@@ -10,6 +12,8 @@ import BulkStudentModal from './BulkStudentModal';
 import StaffManager from './StaffManager';
 import BulkStudentUpload from './BulkStudentUpload';
 import BulkFacultyUpload from './BulkFacultyUpload';
+import BulkTeacherAssignmentModal from './BulkTeacherAssignmentModal';
+import FacultyWorkspace from './FacultyWorkspace';
 import PlanSelector from '../subscription/PlanSelector';
 import GatePassQueue from './GatePassQueue';
 import VisitorLogManager from './VisitorLogManager';
@@ -20,6 +24,7 @@ import GalleryManager from './GalleryManager';
 import ActivityManager from './ActivityManager';
 import NotificationBroadcastModal from './NotificationBroadcastModal';
 import BrandingManager from './BrandingManager';
+import ExamsManagement from './ExamsManagement';
 import PendingProfileQueue from './PendingProfileQueue';
 import {
   Users, GraduationCap, Calendar, AlertTriangle, LifeBuoy,
@@ -31,17 +36,37 @@ import {
   Megaphone, Image as ImageIcon, Flag, KeyRound, MessageCircle, Copy
 } from 'lucide-react';
 
-export default function AdminDashboard({ user, onOpenReportCard }) {
+export default function AdminDashboard({ user, onOpenReportCard, onNavigate, externalTab, onTabChange }) {
   const [activeTab, setActiveTabRaw] = useState(() => {
-    return localStorage.getItem('eduflow_admin_tab') || 'home';
+    return externalTab || localStorage.getItem('eduflow_admin_tab') || 'home';
   });
+
+  useEffect(() => {
+    if (externalTab && externalTab !== activeTab) {
+      setActiveTabRaw(externalTab);
+    }
+  }, [externalTab]);
 
   const setActiveTab = (tab) => {
     setActiveTabRaw(tab);
+    if (onTabChange) onTabChange(tab);
     try {
       localStorage.setItem('eduflow_admin_tab', tab);
-    } catch (e) {}
+    } catch (e) { }
   };
+
+  useEffect(() => {
+    const applyPending = (detail) => {
+      if (detail?.role === 'admin' && detail?.subTab) {
+        setActiveTab(detail.subTab);
+        window.__eduflowPendingNav = null;
+      }
+    };
+    if (window.__eduflowPendingNav) applyPending(window.__eduflowPendingNav);
+    const handler = (e) => applyPending(e?.detail);
+    window.addEventListener('eduflow:navigate', handler);
+    return () => window.removeEventListener('eduflow:navigate', handler);
+  }, []);
   const [stats, setStats] = useState(null);
   const [students, setStudents] = useState([]);
   const [teachers, setTeachers] = useState([]);
@@ -117,6 +142,15 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const [loadingDossier, setLoadingDossier] = useState(false);
   const [showDossierModal, setShowDossierModal] = useState(false);
 
+  useEffect(() => {
+    if (!showDossierModal) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [showDossierModal]);
+
   // Student Form & Modals state
   const initialStudentForm = {
     name: '',
@@ -149,14 +183,39 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const [showBulkFacultyUpload, setShowBulkFacultyUpload] = useState(false);
   const [teacherForm, setTeacherForm] = useState({ full_name: '', email: '', phone: '', password: '', role: 'Teacher' });
 
+  const [curriculumLevels, setCurriculumLevels] = useState([]);
+  const [assignmentYearFilter, setAssignmentYearFilter] = useState('');
+  const [showBulkAssignModal, setShowBulkAssignModal] = useState(false);
+  const [bulkAssignPreset, setBulkAssignPreset] = useState({ teacherId: '', subjectId: '', academicYear: '' });
+  const [expandedFacultyIds, setExpandedFacultyIds] = useState({});
+  const [selectedAssignmentIds, setSelectedAssignmentIds] = useState([]);
   const [showAssignTeacher, setShowAssignTeacher] = useState(false);
-  const [assignForm, setAssignForm] = useState({ teacher_user_id: '', grade: '10', section: 'A', role_type: 'ClassTeacher' });
+  const [editingAssignment, setEditingAssignment] = useState(null);
+  const [assignForm, setAssignForm] = useState({
+    academic_year: '2025-26',
+    teacher_user_id: '',
+    curriculum_level_id: '',
+    grade: '10',
+    section: 'A',
+    stream: '',
+    subject_id: '',
+    role_type: 'SubjectTeacher',
+  });
 
   const [showAddExam, setShowAddExam] = useState(false);
   const [examForm, setExamForm] = useState({ name: '', term: 'Term 2', grade: '10', date: new Date().toISOString().split('T')[0], total_marks: 100, exam_type: 'Term Exam' });
 
   const [showAddSubject, setShowAddSubject] = useState(false);
-  const [subjectForm, setSubjectForm] = useState({ name: '', code: '', sort_order: 1 });
+  const [subjectForm, setSubjectForm] = useState({
+    name: '',
+    code: '',
+    sort_order: 1,
+    applicable_levels: [],
+    applicable_grades: [],
+    applicable_streams: [],
+    subject_type: 'core',
+    is_active: true,
+  });
 
   // Edit states for faculty, exams, and subjects
   const [editingTeacher, setEditingTeacher] = useState(null);
@@ -166,7 +225,16 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const [editExamForm, setEditExamForm] = useState({ name: '', term: 'Term 2', grade: '10', date: '', total_marks: 100, exam_type: 'Term Exam' });
 
   const [editingSubject, setEditingSubject] = useState(null);
-  const [editSubjectForm, setEditSubjectForm] = useState({ name: '', code: '', sort_order: 1 });
+  const [editSubjectForm, setEditSubjectForm] = useState({
+    name: '',
+    code: '',
+    sort_order: 1,
+    applicable_levels: [],
+    applicable_grades: [],
+    applicable_streams: [],
+    subject_type: 'core',
+    is_active: true,
+  });
 
   const [actionError, setActionError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
@@ -179,6 +247,8 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const [performanceTiers, setPerformanceTiers] = useState(null);
   const [attendanceTrend, setAttendanceTrend] = useState([]);
   const [toppers, setToppers] = useState([]);
+  const [toppersScope, setToppersScope] = useState('recent'); // 'recent' | 'cumulative'
+  const [toppersExamName, setToppersExamName] = useState('');
 
   // Feature 5 & 10: Attendance Analytics & Weekly Executive AI Report
   const [attendanceSummary, setAttendanceSummary] = useState(null);
@@ -242,18 +312,16 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
     }
   };
 
-  const loadAnalytics = async (studentsList = students) => {
+  const loadAnalytics = async () => {
     try {
-      const distinctGrades = Array.from(new Set(studentsList.map((s) => s.grade).filter(Boolean))).sort();
-      const distinctSections = Array.from(new Set(studentsList.map((s) => s.section).filter(Boolean))).sort();
-      const activeGrade = selectedGrade !== 'ALL' ? selectedGrade : (distinctGrades[0] || '10');
-      const activeSection = selectedSection !== 'ALL' ? selectedSection : (distinctSections[0] || 'A');
+      const activeGrade = selectedGrade && selectedGrade !== 'ALL' ? selectedGrade : undefined;
+      const activeSection = selectedSection && selectedSection !== 'ALL' ? selectedSection : undefined;
 
       const [subRes, tiersRes, attRes, topRes] = await Promise.all([
         api.getSubjectAverages(schoolId, analyticsExam || undefined, activeGrade, activeSection).catch(() => null),
         api.getPerformanceTiers(schoolId, analyticsExam || undefined, activeGrade, activeSection).catch(() => null),
         api.getAttendanceTrend(schoolId, activeGrade, activeSection, 14).catch(() => null),
-        api.getToppers(schoolId, analyticsExam || undefined, activeGrade, 5).catch(() => null),
+        api.getToppers(schoolId, analyticsExam || undefined, activeGrade, 5, activeSection, toppersScope).catch(() => null),
       ]);
 
       if (subRes?.averages) {
@@ -280,6 +348,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
 
       if (topRes?.toppers) {
         setToppers(topRes.toppers);
+        setToppersExamName(topRes.exam_name || '');
       }
     } catch (e) {
       console.error('Failed to load analytics:', e);
@@ -289,13 +358,14 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const loadAllData = async () => {
     setLoading(true);
     try {
-      const [statsData, studentsData, teachersData, assignData, examsData, subjectsData, schoolData, payData] = await Promise.all([
+      const [statsData, studentsData, teachersData, assignData, examsData, subjectsData, levelsData, schoolData, payData] = await Promise.all([
         api.getAdminStats(schoolId).catch(() => null),
         api.adminListStudents().catch(() => api.getStudents().catch(() => [])),
-        api.adminListUsers('Teacher').catch(() => []),
+        api.adminListUsers('Teacher,ClassTeacher,SubjectTeacher').catch(() => []),
         api.adminListTeacherAssignments().catch(() => []),
         api.adminListExams().catch(() => []),
-        api.adminListSubjects().catch(() => []),
+        api.adminListSubjects({ include_inactive: true }).catch(() => []),
+        api.adminListCurriculumLevels().catch(() => []),
         schoolId ? api.getSchool(schoolId).catch(() => null) : Promise.resolve(null),
         schoolId ? api.getSchoolPaymentConfig(schoolId).catch(() => null) : Promise.resolve(null),
       ]);
@@ -307,6 +377,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
       setAssignments(Array.isArray(assignData) ? assignData : (assignData?.items || []));
       setExams(Array.isArray(examsData) ? examsData : (examsData?.items || []));
       setSubjects(Array.isArray(subjectsData) ? subjectsData : (subjectsData?.items || []));
+      setCurriculumLevels(Array.isArray(levelsData) ? levelsData : []);
 
       if (schoolData) {
         setSchoolProfile(schoolData);
@@ -364,7 +435,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
     if (students.length > 0) {
       loadAnalytics(students);
     }
-  }, [selectedGrade, selectedSection, analyticsExam]);
+  }, [selectedGrade, selectedSection, analyticsExam, toppersScope]);
 
   // Clean up any open modals when navigating between tabs
   useEffect(() => {
@@ -390,9 +461,9 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
       });
       setSchoolProfile(res.school);
       setActionSuccess('Institution Profile & Payment Gateway settings saved successfully!');
-      const currentUser = api.getUser ? api.getUser() : null;
+      const currentUser = getUser();
       if (currentUser) {
-        api.setUser({
+        setUser({
           ...currentUser,
           school_name: res.school.name,
         });
@@ -406,15 +477,29 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
     }
   };
 
+  const validateImageFile = (file) => {
+    const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
+    if (!allowed.includes((file.type || '').toLowerCase()) && !/\.(png|jpe?g|webp|gif)$/i.test(file.name || '')) {
+      return 'Please select a valid PNG, JPG, WEBP, or GIF image.';
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      return 'Image file size must be 5MB or less.';
+    }
+    return null;
+  };
+
   const handleLogoUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const errMsg = validateImageFile(file);
+    if (errMsg) { setActionError(errMsg); return; }
     setUploadingLogo(true);
     setActionError(null);
     try {
       const res = await api.uploadFile(file);
       setSchoolForm(prev => ({ ...prev, logo_url: res.url }));
-      setActionSuccess('Official crest uploaded! Click "Save Settings" to apply.');
+      setSchoolProfile(prev => (prev ? { ...prev, logo_url: res.url } : prev));
+      setActionSuccess('Official crest uploaded! Click "Save Settings" to persist.');
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
       setActionError('Failed to upload logo: ' + err.message);
@@ -426,12 +511,15 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const handleStampUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const errMsg = validateImageFile(file);
+    if (errMsg) { setActionError(errMsg); return; }
     setUploadingStamp(true);
     setActionError(null);
     try {
       const res = await api.uploadFile(file);
       setSchoolForm(prev => ({ ...prev, stamp_url: res.url }));
-      setActionSuccess('Official school round stamp uploaded! Click "Save Settings" to apply.');
+      setSchoolProfile(prev => (prev ? { ...prev, stamp_url: res.url } : prev));
+      setActionSuccess('Official school round stamp uploaded! Click "Save Settings" to persist.');
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
       setActionError('Failed to upload official stamp: ' + err.message);
@@ -443,12 +531,15 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const handleSignatureUpload = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const errMsg = validateImageFile(file);
+    if (errMsg) { setActionError(errMsg); return; }
     setUploadingSignature(true);
     setActionError(null);
     try {
       const res = await api.uploadFile(file);
       setSchoolForm(prev => ({ ...prev, signature_url: res.url }));
-      setActionSuccess('Authorized principal signature uploaded! Click "Save Settings" to apply.');
+      setSchoolProfile(prev => (prev ? { ...prev, signature_url: res.url } : prev));
+      setActionSuccess('Authorized principal signature uploaded! Click "Save Settings" to persist.');
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
       setActionError('Failed to upload signature: ' + err.message);
@@ -537,9 +628,34 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   };
 
   // ── Student CRUD Handlers ──
+  const handleOpenProgressLetter = async (studentId) => {
+    setActionError(null);
+    try {
+      const html = await api.fetchProgressLetterHtml(studentId);
+      const win = window.open('', '_blank', 'width=900,height=750');
+      if (!win) {
+        setActionError('Popup blocked. Please allow popups to view the student letter.');
+        return;
+      }
+      win.document.open();
+      win.document.write(html);
+      win.document.close();
+    } catch (err) {
+      setActionError(err.message || 'Unable to generate student progress letter.');
+    }
+  };
+
   const handleSaveStudent = async (e) => {
     e.preventDefault();
     setActionError(null);
+    const phoneErr =
+      validateIndianMobile(studentForm.father_phone, { label: 'Father Phone' }) ||
+      validateIndianMobile(studentForm.mother_phone, { label: 'Mother Phone' }) ||
+      validateIndianMobile(studentForm.emergency_contact_phone, { label: 'Emergency Contact Phone' });
+    if (phoneErr) {
+      setActionError(phoneErr);
+      return;
+    }
     try {
       if (editingStudent) {
         await api.adminUpdateStudent(editingStudent.id, studentForm);
@@ -574,6 +690,11 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   const handleCreateTeacher = async (e) => {
     e.preventDefault();
     setActionError(null);
+    const phoneErr = validateIndianMobile(teacherForm.phone, { label: 'Teacher Phone Number' });
+    if (phoneErr) {
+      setActionError(phoneErr);
+      return;
+    }
     try {
       const generatedPassword = teacherForm.password || `Teach#${Math.floor(100000 + Math.random() * 900000)}`;
       await api.adminCreateUser({ ...teacherForm, password: generatedPassword });
@@ -587,17 +708,44 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
     }
   };
 
+  const handleBulkDeleteAssignments = async () => {
+    if (selectedAssignmentIds.length === 0) return;
+    if (!window.confirm(`Remove ${selectedAssignmentIds.length} selected assignment(s)? The faculty accounts and historical records will be preserved.`)) return;
+    setActionError(null);
+    try {
+      await api.adminBulkDeleteTeacherAssignments(selectedAssignmentIds);
+      setActionSuccess(`Removed ${selectedAssignmentIds.length} assignment(s).`);
+      setSelectedAssignmentIds([]);
+      loadAllData();
+      setTimeout(() => setActionSuccess(null), 3500);
+    } catch (err) {
+      setActionError(err.message || 'Failed to remove selected assignments');
+    }
+  };
+
   const handleAssignTeacher = async (e) => {
     e.preventDefault();
     setActionError(null);
     try {
-      await api.adminAssignTeacher(assignForm);
-      setActionSuccess('Teacher assigned to class successfully!');
+      const payload = {
+        ...assignForm,
+        subject_id: assignForm.role_type === 'SubjectTeacher' ? (assignForm.subject_id || null) : null,
+        curriculum_level_id: assignForm.curriculum_level_id || null,
+        stream: assignForm.stream || null,
+      };
+      if (editingAssignment) {
+        await api.adminUpdateTeacherAssignment(editingAssignment.id, payload);
+        setActionSuccess('Teacher assignment updated successfully!');
+        setEditingAssignment(null);
+      } else {
+        await api.adminAssignTeacher(payload);
+        setActionSuccess('Teacher assigned successfully!');
+      }
       setShowAssignTeacher(false);
       loadAllData();
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
-      setActionError(err.message || 'Failed to assign teacher');
+      setActionError(err.message || 'Failed to save teacher assignment');
     }
   };
 
@@ -624,7 +772,16 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
       await api.adminCreateSubject(subjectForm);
       setActionSuccess(`Subject "${subjectForm.name}" added to curriculum!`);
       setShowAddSubject(false);
-      setSubjectForm({ name: '', code: '', sort_order: 1 });
+      setSubjectForm({
+        name: '',
+        code: '',
+        sort_order: 1,
+        applicable_levels: [],
+        applicable_grades: [],
+        applicable_streams: [],
+        subject_type: 'core',
+        is_active: true,
+      });
       loadAllData();
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
@@ -649,15 +806,15 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
   };
 
   const handleDeleteTeacher = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to remove faculty member "${name}"?`)) return;
+    if (!window.confirm(`Are you sure you want to deactivate faculty member "${name}"?`)) return;
     setActionError(null);
     try {
       await api.adminDeleteUser(id);
-      setActionSuccess(`Faculty member "${name}" removed.`);
+      setActionSuccess(`Faculty member "${name}" deactivated.`);
       loadAllData();
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
-      setActionError(err.message || 'Failed to remove faculty member');
+      setActionError(err.message || 'Failed to deactivate faculty member');
     }
   };
 
@@ -866,8 +1023,8 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
         </div>
       )}
 
-      {/* ── Categorized School Management Navigation ── */}
-      {(() => {
+      {/* ── Categorized School Management Navigation (moved to unified topbar when externalTab is provided) ── */}
+      {!externalTab && (() => {
         const categories = [
           {
             id: 'overview',
@@ -1060,7 +1217,12 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
             gap: '16px',
             marginBottom: '28px',
           }}>
-            <div className="tech-card" style={{ padding: '20px' }}>
+            <div
+              className="tech-card"
+              onClick={() => setActiveTab('students')}
+              title="Click to view Student Directory"
+              style={{ padding: '20px', cursor: 'pointer' }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <span style={{ color: 'var(--text-secondary)', fontSize: '13px', fontWeight: 600 }}>Active Students</span>
                 <div style={{ background: 'var(--primary-light)', padding: '8px', borderRadius: '8px', color: 'var(--primary)' }}>
@@ -1071,11 +1233,16 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                 {kpi.total_students ?? students.length}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--accent-emerald)', marginTop: '4px', fontWeight: 600 }}>
-                ● 100% Enrolled & Verified
+                ● 100% Enrolled &amp; Verified →
               </div>
             </div>
 
-            <div className="tech-card" style={{ padding: '20px' }}>
+            <div
+              className="tech-card"
+              onClick={() => setActiveTab('faculty')}
+              title="Click to view Teaching Faculty"
+              style={{ padding: '20px', cursor: 'pointer' }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <span style={{ color: 'var(--text-secondary)', fontSize: '13px', fontWeight: 600 }}>Teaching Faculty</span>
                 <div style={{ background: 'rgba(16, 185, 129, 0.1)', padding: '8px', borderRadius: '8px', color: 'var(--accent-emerald)' }}>
@@ -1086,12 +1253,20 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                 {kpi.total_teachers ?? teachers.length}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Class & Subject Leads
+                Class &amp; Subject Leads →
               </div>
             </div>
 
 
-            <div className="tech-card" style={{ padding: '20px', borderLeft: '4px solid var(--accent-rose)' }}>
+            <div
+              className="tech-card"
+              onClick={() => {
+                if (onNavigate) onNavigate('risk_cases');
+                else window.location.hash = '#risk_cases';
+              }}
+              title="Click to open Risk Center"
+              style={{ padding: '20px', borderLeft: '4px solid var(--accent-rose)', cursor: 'pointer' }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <span style={{ color: 'var(--text-secondary)', fontSize: '13px', fontWeight: 600 }}>Risk Engine Cases</span>
                 <div style={{ background: 'var(--accent-rose-light)', padding: '8px', borderRadius: '8px', color: 'var(--accent-rose)' }}>
@@ -1102,11 +1277,19 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                 {kpi.active_risk_cases ?? 0}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--accent-rose)', marginTop: '4px', fontWeight: 600 }}>
-                {kpi.critical_risks ?? 0} Critical, {kpi.high_risks ?? 0} High
+                {kpi.critical_risks ?? 0} Critical, {kpi.high_risks ?? 0} High →
               </div>
             </div>
 
-            <div className="tech-card" style={{ padding: '20px' }}>
+            <div
+              className="tech-card"
+              onClick={() => {
+                if (onNavigate) onNavigate('tickets');
+                else window.location.hash = '#tickets';
+              }}
+              title="Click to open Support Tickets"
+              style={{ padding: '20px', cursor: 'pointer' }}
+            >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <span style={{ color: 'var(--text-secondary)', fontSize: '13px', fontWeight: 600 }}>Open Tickets</span>
                 <div style={{ background: 'var(--accent-amber-light)', padding: '8px', borderRadius: '8px', color: 'var(--accent-amber)' }}>
@@ -1117,7 +1300,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                 {kpi.open_tickets ?? 0}
               </div>
               <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Within 24h SLA response
+                Within 24h SLA response →
               </div>
             </div>
           </div>
@@ -1214,11 +1397,33 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
 
           {/* Top Academic Achievers */}
           <div className="tech-card" style={{ padding: '24px', marginBottom: '28px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
-              <h4 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Top Achievers
-              </h4>
-              <Award size={18} color="#f59e0b" />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '10px' }}>
+              <div>
+                <h4 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Award size={18} color="#f59e0b" /> Top Achievers
+                </h4>
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  {toppersScope === 'cumulative' ? 'Cumulative totals across all exams' : `Exam: ${toppersExamName || 'Recent Exam'}`}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setToppersScope('recent')}
+                  className={`filter-pill ${toppersScope === 'recent' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '5px 10px' }}
+                >
+                  Recent Exam
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setToppersScope('cumulative')}
+                  className={`filter-pill ${toppersScope === 'cumulative' ? 'active' : ''}`}
+                  style={{ fontSize: '11px', padding: '5px 10px' }}
+                >
+                  All Exams (Total)
+                </button>
+              </div>
             </div>
 
             {toppers.length > 0 ? (
@@ -1256,7 +1461,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                           {top.name}
                         </div>
                         <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                          {top.admission_no} • {top.grade}-{top.section}
+                          {top.admission_no} • {top.grade}-{top.section}{toppersScope === 'cumulative' && top.exams_count ? ` • ${top.exams_count} exam(s)` : ''}
                         </div>
                       </div>
                     </div>
@@ -1488,7 +1693,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                           <FileText size={13} /> Card
                         </button>
                         <button
-                          onClick={() => window.open(api.getProgressLetterHtmlUrl(st.id), '_blank')}
+                          onClick={() => handleOpenProgressLetter(st.id)}
                           className="btn-secondary"
                           title="View & Print Official Mid-Term Progress Letter (HTML/PDF)"
                           style={{ padding: '6px 8px', fontSize: '11.5px', gap: '3px', color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }}
@@ -1549,253 +1754,53 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
           TAB 3: FACULTY & CLASS ASSIGNMENTS
       ══════════════════════════════════════════ */}
       {activeTab === 'faculty' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
-          {/* Faculty Members List */}
-          <div className="tech-card" style={{ padding: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <div>
-                <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  Teaching Faculty Roster
-                </h3>
-                <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Registered educators with teacher PWA access</p>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <button
-                  type="button"
-                  onClick={() => setShowBulkFacultyUpload(true)}
-                  className="btn-secondary"
-                  style={{ fontSize: '12px', padding: '8px 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <Upload size={14} /> Bulk Ingest
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAddTeacher(true)}
-                  className="btn-primary"
-                  style={{ fontSize: '12px', padding: '8px 14px', display: 'flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <Plus size={14} /> Add Faculty
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {teachers.map((t) => (
-                <div
-                  key={t.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '12px 14px',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '10px',
-                    background: '#ffffff',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: 'rgba(99,91,255,0.1)', color: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700 }}>
-                      {t.full_name?.charAt(0) || 'T'}
-                    </div>
-                    <div>
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px' }}>
-                        {t.full_name}
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                        {t.email} {t.phone && `• ${t.phone}`}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span className="pill pill-primary" style={{ fontSize: '11px' }}>
-                      {t.role}
-                    </span>
-                    <button
-                      onClick={() => {
-                        setEditingTeacher(t);
-                        setEditTeacherForm({
-                          full_name: t.full_name || '',
-                          email: t.email || '',
-                          phone: t.phone || '',
-                          role: t.role || 'Teacher',
-                        });
-                      }}
-                      className="btn-secondary"
-                      style={{ padding: '5px 8px', color: 'var(--primary)' }}
-                      title="Edit Faculty"
-                    >
-                      <Edit2 size={13} />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteTeacher(t.id, t.full_name)}
-                      className="btn-secondary"
-                      style={{ padding: '5px 8px', color: '#ef4444' }}
-                      title="Remove Faculty"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Class Assignments */}
-          <div className="tech-card" style={{ padding: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <div>
-                <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  Class & Section Leads
-                </h3>
-                <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Class teacher authorizations for attendance & marks</p>
-              </div>
-              <button
-                onClick={() => {
-                  if (teachers.length > 0) setAssignForm({ ...assignForm, teacher_user_id: teachers[0].id });
-                  setShowAssignTeacher(true);
-                }}
-                className="btn-secondary"
-                style={{ fontSize: '12px', padding: '8px 14px' }}
-              >
-                <Plus size={14} /> Assign Class
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {assignments.length > 0 ? (
-                assignments.map((a) => (
-                  <div
-                    key={a.id}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      padding: '12px 14px',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '10px',
-                      background: '#ffffff',
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px' }}>
-                        Grade {a.grade}-{a.section}
-                      </div>
-                      <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                        Lead: {a.teacher_name}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span className="pill pill-emerald" style={{ fontSize: '11px' }}>
-                        {a.role_type}
-                      </span>
-                      <button
-                        onClick={() => handleDeleteAssignment(a.id)}
-                        className="btn-secondary"
-                        style={{ padding: '5px 8px', color: '#ef4444' }}
-                        title="Delete Assignment"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <div style={{
-                  padding: '24px 16px',
-                  border: '1px dashed #cbd5e1',
-                  borderRadius: '10px',
-                  textAlign: 'center',
-                  color: 'var(--text-muted)',
-                  fontSize: '13px'
-                }}>
-                  No faculty class assignments created yet. Click "+ Assign Teacher" above to map an educator to a class.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <FacultyWorkspace
+          schoolId={schoolId}
+          teachers={teachers}
+          assignments={assignments}
+          subjects={subjects}
+          curriculumLevels={curriculumLevels}
+          academicYear={schoolForm.academic_year || '2025-26'}
+          initialSubTab="directory"
+          onOpenAddFaculty={() => setShowAddTeacher(true)}
+          onOpenBulkFacultyUpload={() => setShowBulkFacultyUpload(true)}
+          onOpenEditFaculty={(t) => {
+            setEditingTeacher(t);
+            setEditTeacherForm({
+              full_name: t.full_name || '',
+              email: t.email || '',
+              phone: t.phone || '',
+              role: t.role || 'Teacher',
+            });
+          }}
+          onDeleteFaculty={(id, name) => handleDeleteTeacher(id, name)}
+          onOpenBulkAssign={(teacherId, subjectId, yr, roleType = 'SubjectTeacher') => {
+            setBulkAssignPreset({
+              teacherId: teacherId || teachers[0]?.id || '',
+              subjectId: subjectId || '',
+              academicYear: yr || schoolForm.academic_year || '2025-26',
+              roleType,
+            });
+            setShowBulkAssignModal(true);
+          }}
+          onRefresh={() => loadAllData()}
+          onUpgradeClick={() => setActiveTab('subscription')}
+        />
       )}
 
       {/* ══════════════════════════════════════════
           TAB 4: ACADEMICS & EXAMS
       ══════════════════════════════════════════ */}
       {activeTab === 'academics' && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px' }}>
-          {/* Scheduled Exams */}
-          <div className="tech-card" style={{ padding: '24px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <div>
-                <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                  Academic Term Examinations
-                </h3>
-                <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Configured evaluation cycles for grade calculations</p>
-              </div>
-              <button
-                onClick={() => setShowAddExam(true)}
-                className="btn-primary"
-                style={{ fontSize: '12px', padding: '8px 14px' }}
-              >
-                <Plus size={14} /> Add Exam
-              </button>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {exams.map((ex) => (
-                <div
-                  key={ex.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '12px 14px',
-                    border: '1px solid #e2e8f0',
-                    borderRadius: '10px',
-                    background: '#ffffff',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px' }}>
-                      {ex.name}
-                    </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                      {ex.term} • Date: {ex.date} • Total: {ex.total_marks} pts
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span className="pill pill-primary" style={{ fontSize: '11px' }}>
-                      {ex.exam_type || 'Term Exam'}
-                    </span>
-                    <button
-                      onClick={() => {
-                        setEditingExam(ex);
-                        setEditExamForm({
-                          name: ex.name || '',
-                          term: ex.term || 'Term 2',
-                          grade: ex.grade || '',
-                          date: ex.date || '',
-                          total_marks: ex.total_marks || 100,
-                          exam_type: ex.exam_type || 'Term Exam',
-                        });
-                      }}
-                      className="btn-secondary"
-                      style={{ padding: '5px 8px', color: 'var(--primary)' }}
-                      title="Edit Exam"
-                    >
-                      <Edit2 size={13} />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteExam(ex.id, ex.name)}
-                      className="btn-secondary"
-                      style={{ padding: '5px 8px', color: '#ef4444' }}
-                      title="Delete Exam"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          <ExamsManagement
+            user={user}
+            subjects={subjects}
+            schoolProfile={schoolProfile}
+            curriculumLevels={curriculumLevels}
+            students={students}
+            onOpenReportCard={onOpenReportCard}
+          />
 
           {/* Subjects */}
           <div className="tech-card" style={{ padding: '24px' }}>
@@ -1826,15 +1831,36 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     padding: '12px 14px',
                     border: '1px solid #e2e8f0',
                     borderRadius: '10px',
-                    background: '#ffffff',
+                    background: sub.is_active === false ? '#f8fafc' : '#ffffff',
+                    opacity: sub.is_active === false ? 0.65 : 1,
                   }}
                 >
                   <div>
-                    <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px' }}>
-                      {sub.name}
+                    <div style={{ fontWeight: 700, color: 'var(--text-primary)', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span>{sub.name}</span>
+                      <span className="pill" style={{ background: sub.subject_type === 'elective' ? '#fef3c7' : '#eef2ff', color: sub.subject_type === 'elective' ? '#92400e' : '#4338ca', fontSize: '10px' }}>
+                        {sub.subject_type || 'core'}
+                      </span>
+                      {/* {sub.creation_source === 'timetable_import' && (
+                        <span className="pill" style={{ background: '#e0f2fe', color: '#0369a1', fontSize: '10px' }}>
+                          Auto-imported
+                        </span>
+                      )} */}
+                      {/* {sub.review_status === 'pending_review' && (
+                        <span className="pill" style={{ background: '#fff7ed', color: '#c2410c', fontSize: '10px' }}>
+                          Pending Review
+                        </span>
+                      )} */}
+                      {sub.is_active === false && (
+                        <span className="pill" style={{ background: '#fee2e2', color: '#991b1b', fontSize: '10px' }}>
+                          Inactive
+                        </span>
+                      )}
                     </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontFamily: 'monospace', marginTop: '2px' }}>
                       Code: {sub.code || 'N/A'}
+                      {sub.applicable_grades?.length > 0 && ` | Classes: ${sub.applicable_grades.join(', ')}`}
+                      {sub.applicable_streams?.length > 0 && ` | Streams: ${sub.applicable_streams.join(', ')}`}
                     </div>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1848,6 +1874,11 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                           name: sub.name || '',
                           code: sub.code || '',
                           sort_order: sub.sort_order || 1,
+                          applicable_levels: sub.applicable_levels || [],
+                          applicable_grades: sub.applicable_grades || [],
+                          applicable_streams: sub.applicable_streams || [],
+                          subject_type: sub.subject_type || 'core',
+                          is_active: sub.is_active !== false,
                         });
                       }}
                       className="btn-secondary"
@@ -1883,7 +1914,13 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
           TAB 6: CLASS TIMETABLE BUILDER
       ══════════════════════════════════════════ */}
       {activeTab === 'timetable' && (
-        <TimetableManager schoolId={schoolId} teachers={teachers} subjects={subjects} />
+        <TimetableManager
+          schoolId={schoolId}
+          teachers={teachers}
+          subjects={subjects}
+          onCurriculumUpdated={loadAllData}
+          onNavigateToSubjects={() => setActiveTab('academics')}
+        />
       )}
 
       {/* ══════════════════════════════════════════
@@ -1912,8 +1949,9 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                 }}>
                   {schoolForm.logo_url ? (
                     <img
-                      src={schoolForm.logo_url.startsWith('http') ? schoolForm.logo_url : `${API_BASE || 'http://localhost:8000'}${schoolForm.logo_url}`}
+                      src={resolveAssetUrl(schoolForm.logo_url)}
                       alt="Crest"
+                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
                       style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                     />
                   ) : (
@@ -2218,10 +2256,12 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     <div style={{ position: 'relative' }}>
                       <Phone size={15} color="var(--text-muted)" style={{ position: 'absolute', left: '12px', top: '12px' }} />
                       <input
-                        type="text"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
                         value={schoolForm.phone || ''}
-                        onChange={(e) => setSchoolForm({ ...schoolForm, phone: e.target.value })}
-                        placeholder="+91 11 2789 0000"
+                        onChange={(e) => setSchoolForm({ ...schoolForm, phone: sanitizeMobileInput(e.target.value) })}
+                        placeholder="10-digit mobile number"
                         className="form-input"
                         style={{ paddingLeft: '36px' }}
                       />
@@ -2255,8 +2295,9 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     }}>
                       {schoolForm.logo_url ? (
                         <img
-                          src={schoolForm.logo_url.startsWith('http') ? schoolForm.logo_url : `${API_BASE || 'http://localhost:8000'}${schoolForm.logo_url}`}
+                          src={resolveAssetUrl(schoolForm.logo_url)}
                           alt="Crest Preview"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
                           style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                         />
                       ) : (
@@ -2295,8 +2336,9 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     }}>
                       {schoolForm.stamp_url ? (
                         <img
-                          src={schoolForm.stamp_url.startsWith('http') ? schoolForm.stamp_url : `${API_BASE || 'http://localhost:8000'}${schoolForm.stamp_url}`}
+                          src={resolveAssetUrl(schoolForm.stamp_url)}
                           alt="Stamp Preview"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
                           style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                         />
                       ) : (
@@ -2335,8 +2377,9 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     }}>
                       {schoolForm.signature_url ? (
                         <img
-                          src={schoolForm.signature_url.startsWith('http') ? schoolForm.signature_url : `${API_BASE || 'http://localhost:8000'}${schoolForm.signature_url}`}
+                          src={resolveAssetUrl(schoolForm.signature_url)}
                           alt="Signature Preview"
+                          onError={(e) => { e.currentTarget.style.display = 'none'; }}
                           style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                         />
                       ) : (
@@ -2742,7 +2785,16 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
       )}
 
       {activeTab === 'branding' && (
-        <BrandingManager user={user} />
+        <BrandingManager
+          user={user}
+          onBrandingUpdated={(updated) => {
+            setSchoolProfile((prev) => (prev ? { ...prev, ...updated } : prev));
+            setSchoolForm((prev) => ({
+              ...prev,
+              logo_url: updated.logo_url ?? prev.logo_url,
+            }));
+          }}
+        />
       )}
 
       {/* MULTI-CHANNEL BROADCAST MODAL */}
@@ -2988,9 +3040,11 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                       Father Phone (Links Parent Mobile App)
                     </label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
                       value={studentForm.father_phone || ''}
-                      onChange={(e) => setStudentForm({ ...studentForm, father_phone: e.target.value })}
+                      onChange={(e) => setStudentForm({ ...studentForm, father_phone: sanitizeMobileInput(e.target.value) })}
                       placeholder="10-digit mobile number"
                       className="form-input"
                     />
@@ -3015,9 +3069,11 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                       Mother Phone
                     </label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
                       value={studentForm.mother_phone || ''}
-                      onChange={(e) => setStudentForm({ ...studentForm, mother_phone: e.target.value })}
+                      onChange={(e) => setStudentForm({ ...studentForm, mother_phone: sanitizeMobileInput(e.target.value) })}
                       placeholder="10-digit mobile number"
                       className="form-input"
                     />
@@ -3062,10 +3118,12 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                       Emergency Phone
                     </label>
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
                       value={studentForm.emergency_contact_phone || ''}
-                      onChange={(e) => setStudentForm({ ...studentForm, emergency_contact_phone: e.target.value })}
-                      placeholder="Emergency contact phone"
+                      onChange={(e) => setStudentForm({ ...studentForm, emergency_contact_phone: sanitizeMobileInput(e.target.value) })}
+                      placeholder="10-digit mobile number"
                       className="form-input"
                     />
                   </div>
@@ -3146,9 +3204,10 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
           zIndex: 9999,
           padding: '20px',
         }}>
-          <div className="tech-card" style={{ maxWidth: '760px', width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '0', background: '#ffffff', borderRadius: '16px', overflow: 'hidden' }}>
+          <div className="tech-card" style={{ maxWidth: '860px', width: '100%', maxHeight: '88vh', display: 'flex', flexDirection: 'column', padding: '0', background: '#ffffff', borderRadius: '16px', overflow: 'hidden' }}>
             {/* Dossier Header Banner */}
             <div style={{
+              flexShrink: 0,
               background: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 50%, #4338ca 100%)',
               padding: '24px 28px',
               color: '#ffffff',
@@ -3215,8 +3274,8 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
               </button>
             </div>
 
-            {/* Dossier Body Content */}
-            <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+            {/* Scrollable Dossier Body Content */}
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {loadingDossier && (
                 <div style={{ padding: '8px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)' }}>
                   Loading student details...
@@ -3282,7 +3341,12 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     </div>
                   </div>
                 </div>
+              </div>
 
+              {/* AI Student Progress Analytics (Academic & Attendance) */}
+              <StudentProgressAnalytics studentId={dossierStudent.id} />
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
                 {/* 3. Health & Medical Notes */}
                 <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 800, fontSize: '13.5px', color: 'var(--text-primary)', marginBottom: '12px' }}>
@@ -3323,9 +3387,10 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                   </div>
                 </div>
               </div>
+            </div>
 
-              {/* Dossier Bottom Action Bar */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #e2e8f0', paddingTop: '16px', flexWrap: 'wrap', gap: '10px' }}>
+            {/* Fixed Dossier Bottom Action Bar */}
+            <div style={{ flexShrink: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid #e2e8f0', padding: '14px 28px', background: '#ffffff', flexWrap: 'wrap', gap: '10px' }}>
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
                     onClick={() => {
@@ -3338,7 +3403,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     <FileText size={14} /> Report Card
                   </button>
                   <button
-                    onClick={() => window.open(api.getProgressLetterHtmlUrl(dossierStudent.id), '_blank')}
+                    onClick={() => handleOpenProgressLetter(dossierStudent.id)}
                     className="btn-secondary"
                     style={{ fontSize: '12.5px', display: 'flex', alignItems: 'center', gap: '6px', color: '#059669' }}
                   >
@@ -3408,7 +3473,6 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                   </button>
                 </div>
               </div>
-            </div>
           </div>
         </div>
       )}
@@ -3508,10 +3572,12 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     Helpline Phone
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={registerSchoolForm.phone}
-                    onChange={(e) => setRegisterSchoolForm({ ...registerSchoolForm, phone: e.target.value })}
-                    placeholder="+91 11 4500 0000"
+                    onChange={(e) => setRegisterSchoolForm({ ...registerSchoolForm, phone: sanitizeMobileInput(e.target.value) })}
+                    placeholder="10-digit mobile number"
                     className="form-input"
                   />
                 </div>
@@ -3634,9 +3700,11 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                   </label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={teacherForm.phone}
-                    onChange={(e) => setTeacherForm({ ...teacherForm, phone: e.target.value })}
-                    placeholder="+91 9876543210"
+                    onChange={(e) => setTeacherForm({ ...teacherForm, phone: sanitizeMobileInput(e.target.value) })}
+                    placeholder="10-digit mobile number"
                     className="form-input"
                   />
                 </div>
@@ -3675,91 +3743,233 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
           schoolId={schoolId}
           onClose={() => setShowBulkFacultyUpload(false)}
           onSuccess={() => {
+            setActionSuccess('Faculty CSV imported and directory refreshed.');
             loadAllData();
-            setShowBulkFacultyUpload(false);
+            setTimeout(() => setActionSuccess(null), 4000);
+          }}
+        />
+      )}
+
+      {showBulkAssignModal && (
+        <BulkTeacherAssignmentModal
+          teachers={teachers}
+          subjects={subjects}
+          defaultAcademicYear={schoolForm.academic_year || '2025-26'}
+          initialTeacherId={bulkAssignPreset.teacherId}
+          initialSubjectId={bulkAssignPreset.subjectId}
+          initialAcademicYear={bulkAssignPreset.academicYear}
+          initialRoleType={bulkAssignPreset.roleType || 'SubjectTeacher'}
+          onClose={() => setShowBulkAssignModal(false)}
+          onSuccess={() => {
+            setActionSuccess('Bulk faculty assignments saved successfully!');
+            loadAllData();
+            setTimeout(() => setActionSuccess(null), 3500);
           }}
         />
       )}
 
       {/* ══════════════════════════════════════════
-          MODAL 3: ASSIGN TEACHER TO CLASS
+          MODAL 3: ASSIGN / EDIT TEACHER ASSIGNMENT
       ══════════════════════════════════════════ */}
-      {showAssignTeacher && (
-        <div style={{
-          position: 'fixed',
-          top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(10, 37, 64, 0.45)',
-          backdropFilter: 'blur(4px)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 9999,
-          padding: '20px',
-        }}>
-          <div className="tech-card" style={{ maxWidth: '440px', width: '100%', padding: '28px', background: '#ffffff' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-              <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
-                Assign Teacher to Class
-              </h3>
-              <button onClick={() => setShowAssignTeacher(false)} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}>
-                <X size={20} color="var(--text-muted)" />
-              </button>
+      {showAssignTeacher && (() => {
+        const selectedLvl = curriculumLevels.find((l) => l.id === assignForm.curriculum_level_id)
+          || curriculumLevels.find((l) => (l.applicable_grades || []).includes(String(assignForm.grade)));
+        const levelGrades = selectedLvl?.applicable_grades || ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
+        const levelStreams = selectedLvl?.streams || [];
+        const applicableSubjects = subjects.filter((s) => {
+          if (s.is_active === false) return false;
+          const gList = (s.applicable_grades || []).map((g) => String(g).toUpperCase());
+          const lList = (s.applicable_levels || []).map((l) => String(l).toUpperCase());
+          const stList = (s.applicable_streams || []).map((st) => String(st).toLowerCase());
+          if (gList.length > 0 && !gList.includes(String(assignForm.grade || '').toUpperCase())) return false;
+          if (gList.length === 0 && lList.length > 0 && selectedLvl && !lList.includes(selectedLvl.level_code.toUpperCase())) return false;
+          if (assignForm.stream && stList.length > 0 && !stList.includes(assignForm.stream.toLowerCase())) return false;
+          return true;
+        });
+
+        return (
+          <div style={{
+            position: 'fixed',
+            top: 0, left: 0, right: 0, bottom: 0,
+            background: 'rgba(10, 37, 64, 0.45)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: '20px',
+          }}>
+            <div className="tech-card" style={{ maxWidth: '520px', width: '100%', padding: '28px', background: '#ffffff', maxHeight: '90vh', overflowY: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+                <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                  {editingAssignment ? 'Edit Faculty Assignment' : 'Assign Faculty to Class & Subject'}
+                </h3>
+                <button onClick={() => { setShowAssignTeacher(false); setEditingAssignment(null); }} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}>
+                  <X size={20} color="var(--text-muted)" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAssignTeacher}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      1. Academic Year *
+                    </label>
+                    <select
+                      required
+                      value={assignForm.academic_year}
+                      onChange={(e) => setAssignForm({ ...assignForm, academic_year: e.target.value })}
+                      className="form-input"
+                    >
+                      <option value="2025-26">2025-26</option>
+                      <option value="2024-25">2024-25</option>
+                      <option value="2026-27">2026-27</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      2. Faculty Member *
+                    </label>
+                    <select
+                      required
+                      value={assignForm.teacher_user_id}
+                      onChange={(e) => setAssignForm({ ...assignForm, teacher_user_id: e.target.value })}
+                      className="form-input"
+                    >
+                      {teachers.map(t => (
+                        <option key={t.id} value={t.id}>{t.full_name} ({t.role})</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      3. Curriculum Level *
+                    </label>
+                    <select
+                      value={selectedLvl?.id || assignForm.curriculum_level_id}
+                      onChange={(e) => {
+                        const lvl = curriculumLevels.find((l) => l.id === e.target.value);
+                        const firstGrade = lvl?.applicable_grades?.[0] || assignForm.grade;
+                        setAssignForm({
+                          ...assignForm,
+                          curriculum_level_id: e.target.value,
+                          grade: firstGrade,
+                          stream: '',
+                          subject_id: '',
+                        });
+                      }}
+                      className="form-input"
+                    >
+                      {curriculumLevels.map((lvl) => (
+                        <option key={lvl.id} value={lvl.id}>{lvl.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      4. Class *
+                    </label>
+                    <select
+                      required
+                      value={assignForm.grade}
+                      onChange={(e) => setAssignForm({ ...assignForm, grade: e.target.value, subject_id: '' })}
+                      className="form-input"
+                    >
+                      {levelGrades.map((g) => (
+                        <option key={g} value={g}>Class {g}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      5. Section *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={assignForm.section}
+                      onChange={(e) => setAssignForm({ ...assignForm, section: e.target.value.toUpperCase() })}
+                      placeholder="e.g. A"
+                      className="form-input"
+                    />
+                  </div>
+                </div>
+
+                {levelStreams.length > 0 && (
+                  <div style={{ marginBottom: '12px' }}>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      Stream (Classes 11–12)
+                    </label>
+                    <select
+                      value={assignForm.stream}
+                      onChange={(e) => setAssignForm({ ...assignForm, stream: e.target.value, subject_id: '' })}
+                      className="form-input"
+                    >
+                      <option value="">All / Common</option>
+                      {levelStreams.map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '18px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      6. Assignment Role *
+                    </label>
+                    <select
+                      required
+                      value={assignForm.role_type}
+                      onChange={(e) => setAssignForm({ ...assignForm, role_type: e.target.value })}
+                      className="form-input"
+                    >
+                      <option value="SubjectTeacher">Subject Teacher (Marks)</option>
+                      <option value="ClassTeacher">Class Teacher (Attendance & Lead)</option>
+                      <option value="AttendanceManager">Attendance Manager</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      7. Subject {assignForm.role_type === 'SubjectTeacher' ? '*' : '(Optional)'}
+                    </label>
+                    <select
+                      required={assignForm.role_type === 'SubjectTeacher'}
+                      disabled={assignForm.role_type !== 'SubjectTeacher'}
+                      value={assignForm.role_type === 'SubjectTeacher' ? assignForm.subject_id : ''}
+                      onChange={(e) => setAssignForm({ ...assignForm, subject_id: e.target.value })}
+                      className="form-input"
+                    >
+                      <option value="">
+                        {assignForm.role_type === 'SubjectTeacher'
+                          ? (applicableSubjects.length > 0 ? 'Select applicable subject...' : 'No subjects mapped to this class')
+                          : 'Not applicable'}
+                      </option>
+                      {applicableSubjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}{s.code ? ` (${s.code})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                  <button type="button" onClick={() => { setShowAssignTeacher(false); setEditingAssignment(null); }} className="btn-secondary">
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary">
+                    {editingAssignment ? 'Update Assignment' : 'Save Assignment'}
+                  </button>
+                </div>
+              </form>
             </div>
-
-            <form onSubmit={handleAssignTeacher}>
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Select Faculty Member *
-                </label>
-                <select
-                  required
-                  value={assignForm.teacher_user_id}
-                  onChange={(e) => setAssignForm({ ...assignForm, teacher_user_id: e.target.value })}
-                  className="form-input"
-                >
-                  {teachers.map(t => (
-                    <option key={t.id} value={t.id}>{t.full_name} ({t.email})</option>
-                  ))}
-                </select>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '18px' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Grade
-                  </label>
-                  <input
-                    type="text"
-                    value={assignForm.grade}
-                    onChange={(e) => setAssignForm({ ...assignForm, grade: e.target.value })}
-                    className="form-input"
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                    Section
-                  </label>
-                  <input
-                    type="text"
-                    value={assignForm.section}
-                    onChange={(e) => setAssignForm({ ...assignForm, section: e.target.value })}
-                    className="form-input"
-                  />
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                <button type="button" onClick={() => setShowAssignTeacher(false)} className="btn-secondary">
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary">
-                  Confirm Assignment
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ══════════════════════════════════════════
           MODAL 4: CREATE EXAM
@@ -3879,7 +4089,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
           zIndex: 9999,
           padding: '20px',
         }}>
-          <div className="tech-card" style={{ maxWidth: '400px', width: '100%', padding: '28px', background: '#ffffff' }}>
+          <div className="tech-card" style={{ maxWidth: '520px', width: '100%', padding: '28px', background: '#ffffff', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
                 Add Curriculum Subject
@@ -3890,31 +4100,112 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
             </div>
 
             <form onSubmit={handleCreateSubject}>
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Subject Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={subjectForm.name}
-                  onChange={(e) => setSubjectForm({ ...subjectForm, name: e.target.value })}
-                  placeholder="e.g. Artificial Intelligence"
-                  className="form-input"
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Subject Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={subjectForm.name}
+                    onChange={(e) => setSubjectForm({ ...subjectForm, name: e.target.value })}
+                    placeholder="e.g. Mathematics"
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Subject Code
+                  </label>
+                  <input
+                    type="text"
+                    value={subjectForm.code}
+                    onChange={(e) => setSubjectForm({ ...subjectForm, code: e.target.value })}
+                    placeholder="e.g. MATH-041"
+                    className="form-input"
+                  />
+                </div>
               </div>
 
-              <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Curriculum Code
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Classification
+                  </label>
+                  <select
+                    value={subjectForm.subject_type}
+                    onChange={(e) => setSubjectForm({ ...subjectForm, subject_type: e.target.value })}
+                    className="form-input"
+                  >
+                    <option value="core">Core Subject</option>
+                    <option value="elective">Elective Subject</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Display Priority
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={subjectForm.sort_order}
+                    onChange={(e) => setSubjectForm({ ...subjectForm, sort_order: parseInt(e.target.value || '1', 10) })}
+                    className="form-input"
+                  />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Applicable Classes (Optional — leave empty for all classes)
                 </label>
-                <input
-                  type="text"
-                  value={subjectForm.code}
-                  onChange={(e) => setSubjectForm({ ...subjectForm, code: e.target.value })}
-                  placeholder="e.g. AI-417"
-                  className="form-input"
-                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'].map((g) => {
+                    const checked = (subjectForm.applicable_grades || []).includes(g);
+                    return (
+                      <label key={g} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', padding: '3px 7px', borderRadius: '6px', border: '1px solid #e2e8f0', cursor: 'pointer', background: checked ? '#eef2ff' : '#fff' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...(subjectForm.applicable_grades || []), g]
+                              : (subjectForm.applicable_grades || []).filter((x) => x !== g);
+                            setSubjectForm({ ...subjectForm, applicable_grades: next });
+                          }}
+                        />
+                        {g}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Streams (for Classes 11–12 if applicable)
+                </label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                  {['Science', 'Commerce', 'Humanities'].map((st) => {
+                    const checked = (subjectForm.applicable_streams || []).includes(st);
+                    return (
+                      <label key={st} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...(subjectForm.applicable_streams || []), st]
+                              : (subjectForm.applicable_streams || []).filter((x) => x !== st);
+                            setSubjectForm({ ...subjectForm, applicable_streams: next });
+                          }}
+                        />
+                        {st}
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
@@ -3987,9 +4278,12 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
                     Phone Number
                   </label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={editTeacherForm.phone}
-                    onChange={(e) => setEditTeacherForm({ ...editTeacherForm, phone: e.target.value })}
+                    onChange={(e) => setEditTeacherForm({ ...editTeacherForm, phone: sanitizeMobileInput(e.target.value) })}
+                    placeholder="10-digit mobile number"
                     className="form-input"
                   />
                 </div>
@@ -4139,7 +4433,7 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
           zIndex: 9999,
           padding: '20px',
         }}>
-          <div className="tech-card" style={{ maxWidth: '400px', width: '100%', padding: '28px', background: '#ffffff' }}>
+          <div className="tech-card" style={{ maxWidth: '520px', width: '100%', padding: '28px', background: '#ffffff', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text-primary)' }}>
                 Edit Curriculum Subject
@@ -4150,29 +4444,123 @@ export default function AdminDashboard({ user, onOpenReportCard }) {
             </div>
 
             <form onSubmit={handleUpdateSubject}>
-              <div style={{ marginBottom: '12px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Subject Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editSubjectForm.name}
-                  onChange={(e) => setEditSubjectForm({ ...editSubjectForm, name: e.target.value })}
-                  className="form-input"
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Subject Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editSubjectForm.name}
+                    onChange={(e) => setEditSubjectForm({ ...editSubjectForm, name: e.target.value })}
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Curriculum Code
+                  </label>
+                  <input
+                    type="text"
+                    value={editSubjectForm.code}
+                    onChange={(e) => setEditSubjectForm({ ...editSubjectForm, code: e.target.value })}
+                    className="form-input"
+                  />
+                </div>
               </div>
 
-              <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
-                  Curriculum Code
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Classification
+                  </label>
+                  <select
+                    value={editSubjectForm.subject_type || 'core'}
+                    onChange={(e) => setEditSubjectForm({ ...editSubjectForm, subject_type: e.target.value })}
+                    className="form-input"
+                  >
+                    <option value="core">Core</option>
+                    <option value="elective">Elective</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Priority
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={editSubjectForm.sort_order}
+                    onChange={(e) => setEditSubjectForm({ ...editSubjectForm, sort_order: parseInt(e.target.value || '1', 10) })}
+                    className="form-input"
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                    Status
+                  </label>
+                  <select
+                    value={editSubjectForm.is_active === false ? 'false' : 'true'}
+                    onChange={(e) => setEditSubjectForm({ ...editSubjectForm, is_active: e.target.value === 'true' })}
+                    className="form-input"
+                  >
+                    <option value="true">Active</option>
+                    <option value="false">Inactive</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Applicable Classes (Optional — leave empty for all classes)
                 </label>
-                <input
-                  type="text"
-                  value={editSubjectForm.code}
-                  onChange={(e) => setEditSubjectForm({ ...editSubjectForm, code: e.target.value })}
-                  className="form-input"
-                />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'].map((g) => {
+                    const checked = (editSubjectForm.applicable_grades || []).includes(g);
+                    return (
+                      <label key={g} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '11.5px', padding: '3px 7px', borderRadius: '6px', border: '1px solid #e2e8f0', cursor: 'pointer', background: checked ? '#eef2ff' : '#fff' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...(editSubjectForm.applicable_grades || []), g]
+                              : (editSubjectForm.applicable_grades || []).filter((x) => x !== g);
+                            setEditSubjectForm({ ...editSubjectForm, applicable_grades: next });
+                          }}
+                        />
+                        {g}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                  Streams (Classes 11–12)
+                </label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+                  {['Science', 'Commerce', 'Humanities'].map((st) => {
+                    const checked = (editSubjectForm.applicable_streams || []).includes(st);
+                    return (
+                      <label key={st} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...(editSubjectForm.applicable_streams || []), st]
+                              : (editSubjectForm.applicable_streams || []).filter((x) => x !== st);
+                            setEditSubjectForm({ ...editSubjectForm, applicable_streams: next });
+                          }}
+                        />
+                        {st}
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>

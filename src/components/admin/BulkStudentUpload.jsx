@@ -147,8 +147,39 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
     setTimeout(() => setCopiedCode(null), 2000);
   };
 
-  const handlePrintSlips = () => {
-    window.print();
+  const openSlipsPrintWindow = (htmlContent) => {
+    const win = window.open('', '_blank', 'width=900,height=750');
+    if (!win) {
+      setError('Popup blocked. Please allow popups to print parent linking slips.');
+      return;
+    }
+    win.document.open();
+    win.document.write(htmlContent);
+    win.document.close();
+  };
+
+  const handlePrintSlips = async (singleStudentId = null) => {
+    const studentsList = result?.students || result?.created_students || [];
+    const targetIds = singleStudentId
+      ? [singleStudentId]
+      : studentsList.map((s) => s.id || s.student_id).filter(Boolean);
+    const fallbackAdmissions = (!singleStudentId && targetIds.length === 0)
+      ? [
+          ...(result?.skipped_records || []).map((s) => s.admission_no),
+          ...(previewRows || []).map((r) => r.admission_no),
+        ].filter(Boolean)
+      : [];
+
+    if (targetIds.length === 0 && fallbackAdmissions.length === 0) {
+      setError('No student IDs available to generate parent linking slips.');
+      return;
+    }
+    try {
+      const html = await api.generateParentSlipsHtml(targetIds, fallbackAdmissions);
+      openSlipsPrintWindow(html);
+    } catch (err) {
+      setError(err.message || 'Failed to generate printable parent linking slips.');
+    }
   };
 
   return (
@@ -459,14 +490,14 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
                   {result.message || 'Roster Ingestion Complete!'}
                 </h3>
                 <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#047857' }}>
-                  Successfully added {result.created_count || result.students?.length || 0} students with verified parent access codes.
+                  Successfully added {result.created_count || result.students?.length || result.created_students?.length || 0} students with verified parent access codes.
                 </p>
               </div>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <button
-                onClick={handlePrintSlips}
+                onClick={() => handlePrintSlips(null)}
                 style={{
                   background: '#fff',
                   border: '1px solid #a7f3d0',
@@ -506,7 +537,7 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
           </div>
 
           {/* Table of Created Students with Parent Link Codes */}
-          {result.students && result.students.length > 0 && (
+          {(result.students || result.created_students || []).length > 0 && (
             <div
               style={{
                 background: '#fff',
@@ -527,7 +558,7 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
               >
                 <div>
                   <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#1e293b' }}>
-                    Parent Linking Credentials Roster ({result.students.length} Students)
+                    Parent Linking Credentials Roster ({(result.students || result.created_students || []).length} Students)
                   </h4>
                   <span style={{ fontSize: '12px', color: '#64748b' }}>
                     Hand these codes or share them with parents to link their child profile on the Parent App.
@@ -544,11 +575,11 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
                       <th style={{ padding: '10px 16px', textAlign: 'left' }}>Grade & Section</th>
                       <th style={{ padding: '10px 16px', textAlign: 'left' }}>Parent Phone</th>
                       <th style={{ padding: '10px 16px', textAlign: 'left' }}>Parent Link Code</th>
-                      <th style={{ padding: '10px 16px', textAlign: 'right' }}>Copy</th>
+                      <th style={{ padding: '10px 16px', textAlign: 'right' }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {result.students.map((st, idx) => (
+                    {(result.students || result.created_students || []).map((st, idx) => (
                       <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
                         <td style={{ padding: '10px 16px', fontFamily: 'monospace', fontWeight: 600, color: '#2563eb' }}>
                           {st.admission_no}
@@ -575,23 +606,41 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
                               fontSize: '12px',
                             }}
                           >
-                            {st.parent_code || 'AUTOLINK-OK'}
+                            {st.parent_code || st.parent_link_code || 'AUTOLINK-OK'}
                           </span>
                         </td>
                         <td style={{ padding: '10px 16px', textAlign: 'right' }}>
-                          <button
-                            onClick={() => copyToClipboard(st.parent_code, st.admission_no)}
-                            style={{
-                              border: '1px solid #e2e8f0',
-                              background: '#fff',
-                              borderRadius: '6px',
-                              padding: '4px 8px',
-                              cursor: 'pointer',
-                              color: copiedCode === st.admission_no ? '#059669' : '#64748b',
-                            }}
-                          >
-                            {copiedCode === st.admission_no ? <Check size={14} /> : <Copy size={14} />}
-                          </button>
+                          <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            {(st.id || st.student_id) && (
+                              <button
+                                onClick={() => handlePrintSlips(st.id || st.student_id)}
+                                title="Print Individual Parent Linking Slip"
+                                style={{
+                                  border: '1px solid #cbd5e1',
+                                  background: '#fff',
+                                  borderRadius: '6px',
+                                  padding: '4px 8px',
+                                  cursor: 'pointer',
+                                  color: '#334155',
+                                }}
+                              >
+                                <Printer size={14} />
+                              </button>
+                            )}
+                            <button
+                              onClick={() => copyToClipboard(st.parent_code || st.parent_link_code || '', st.admission_no)}
+                              style={{
+                                border: '1px solid #e2e8f0',
+                                background: '#fff',
+                                borderRadius: '6px',
+                                padding: '4px 8px',
+                                cursor: 'pointer',
+                                color: copiedCode === st.admission_no ? '#059669' : '#64748b',
+                              }}
+                            >
+                              {copiedCode === st.admission_no ? <Check size={14} /> : <Copy size={14} />}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

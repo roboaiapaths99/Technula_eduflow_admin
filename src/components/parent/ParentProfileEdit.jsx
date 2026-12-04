@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
+import { sanitizeMobileInput, validateIndianMobile } from '../../utils/phoneValidation';
 import {
   User, Phone, Mail, MapPin, HeartPulse, ShieldCheck, CheckCircle2,
   AlertCircle, Save, Clock, Lock
@@ -138,20 +139,36 @@ export default function ParentProfileEdit({ user, studentId, studentInfo, onProf
             <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Father Phone / WhatsApp</label>
             <input
               type="tel"
+              inputMode="numeric"
+              maxLength={10}
               value={form.father_phone}
-              onChange={(e) => setForm({ ...form, father_phone: e.target.value })}
+              onChange={(e) => setForm({ ...form, father_phone: sanitizeMobileInput(e.target.value) })}
+              placeholder="10-digit mobile number"
               style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}
             />
+            {form.father_phone && validateIndianMobile(form.father_phone, { label: 'Father Phone' }) && (
+              <div style={{ fontSize: '11px', color: '#dc2626', marginTop: '4px' }}>
+                {validateIndianMobile(form.father_phone, { label: 'Father Phone' })}
+              </div>
+            )}
           </div>
 
           <div>
             <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Mother Phone / WhatsApp</label>
             <input
               type="tel"
+              inputMode="numeric"
+              maxLength={10}
               value={form.mother_phone}
-              onChange={(e) => setForm({ ...form, mother_phone: e.target.value })}
+              onChange={(e) => setForm({ ...form, mother_phone: sanitizeMobileInput(e.target.value) })}
+              placeholder="10-digit mobile number"
               style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}
             />
+            {form.mother_phone && validateIndianMobile(form.mother_phone, { label: 'Mother Phone' }) && (
+              <div style={{ fontSize: '11px', color: '#dc2626', marginTop: '4px' }}>
+                {validateIndianMobile(form.mother_phone, { label: 'Mother Phone' })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -171,10 +188,18 @@ export default function ParentProfileEdit({ user, studentId, studentInfo, onProf
             <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Emergency Contact Phone</label>
             <input
               type="tel"
+              inputMode="numeric"
+              maxLength={10}
               value={form.emergency_contact_phone}
-              onChange={(e) => setForm({ ...form, emergency_contact_phone: e.target.value })}
+              onChange={(e) => setForm({ ...form, emergency_contact_phone: sanitizeMobileInput(e.target.value) })}
+              placeholder="10-digit mobile number"
               style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}
             />
+            {form.emergency_contact_phone && validateIndianMobile(form.emergency_contact_phone, { label: 'Emergency Contact Phone' }) && (
+              <div style={{ fontSize: '11px', color: '#dc2626', marginTop: '4px' }}>
+                {validateIndianMobile(form.emergency_contact_phone, { label: 'Emergency Contact Phone' })}
+              </div>
+            )}
           </div>
         </div>
 

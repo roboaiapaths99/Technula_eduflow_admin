@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Bell, CheckCheck, X, Volume2, Sparkles, ExternalLink } from 'lucide-react';
 import { api } from '../../api';
+import { isRealtimeConnected } from '../../realtime';
 
 // Gentle 2-tone chime using Web Audio API (no external file dependency)
 function playNotificationChime() {
@@ -54,8 +55,39 @@ export default function NotificationDropdown({ user, onNavigate }) {
 
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 25000); // 25s live poll
-    return () => clearInterval(interval);
+
+    const handleRealtime = (e) => {
+      const msg = e?.detail;
+      if (msg?.type === 'NEW_NOTIFICATION' && msg.notification) {
+        setNotifications((prev) => {
+          if (prev.some((n) => n.id === msg.notification.id)) return prev;
+          return [msg.notification, ...prev].slice(0, 50);
+        });
+        playNotificationChime();
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchNotifications();
+      }
+    };
+
+    window.addEventListener('eduflow:realtime', handleRealtime);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // Slow fallback poll only when WebSocket is disconnected
+    const interval = setInterval(() => {
+      if (!isRealtimeConnected() && document.visibilityState === 'visible') {
+        fetchNotifications();
+      }
+    }, 120000);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('eduflow:realtime', handleRealtime);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [user?.id]);
 
   // Close dropdown on outside click
@@ -74,11 +106,12 @@ export default function NotificationDropdown({ user, onNavigate }) {
   const unreadCount = notifications.filter(n => !n.read_at).length;
 
   const handleMarkRead = async (id) => {
+    const nowIso = new Date().toISOString();
+    setNotifications(prev =>
+      prev.map(n => n.id === id ? { ...n, read_at: n.read_at || nowIso } : n)
+    );
     try {
       await api.markNotificationRead(id);
-      setNotifications(prev =>
-        prev.map(n => n.id === id ? { ...n, read_at: new Date().toISOString() } : n)
-      );
     } catch (err) {
       console.warn('Failed to mark read:', err);
     }
@@ -86,19 +119,136 @@ export default function NotificationDropdown({ user, onNavigate }) {
 
   const handleMarkAllRead = async () => {
     const unread = notifications.filter(n => !n.read_at);
-    for (const n of unread) {
-      handleMarkRead(n.id);
+    if (unread.length === 0) return;
+    const nowIso = new Date().toISOString();
+    setNotifications(prev => prev.map(n => ({ ...n, read_at: n.read_at || nowIso })));
+    try {
+      await Promise.all(unread.map(n => api.markNotificationRead(n.id)));
+    } catch (err) {
+      console.warn('Failed to mark all read:', err);
     }
   };
 
   const getEventBadge = (type) => {
     const t = (type || '').toUpperCase();
+    if (t.includes('CHAT') || t.includes('MESSAGE')) return { icon: '💬', color: '#0ea5e9', bg: '#f0f9ff', label: 'Message' };
+    if (t.includes('RESULT')) return { icon: '📊', color: '#10b981', bg: '#ecfdf5', label: 'Results' };
+    if (t.includes('MARKS')) return { icon: '📝', color: '#4f46e5', bg: '#eef2ff', label: 'Marks' };
     if (t.includes('HOMEWORK')) return { icon: '📚', color: '#3b82f6', bg: '#eff6ff', label: 'Homework' };
     if (t.includes('ATTENDANCE') || t.includes('ABSENCE')) return { icon: '🏫', color: '#10b981', bg: '#ecfdf5', label: 'Attendance' };
     if (t.includes('FEE')) return { icon: '💳', color: '#f59e0b', bg: '#fffbeb', label: 'Fee' };
     if (t.includes('GATE')) return { icon: '🎫', color: '#8b5cf6', bg: '#f5f3ff', label: 'Gate Pass' };
     if (t.includes('ANNOUNCEMENT') || t.includes('BROADCAST')) return { icon: '📢', color: '#ec4899', bg: '#fdf2f8', label: 'Notice' };
     return { icon: '⚡', color: '#64748b', bg: '#f8fafc', label: 'Notice' };
+  };
+
+  const handleNotificationClick = (item, isUnread) => {
+    if (isUnread) handleMarkRead(item.id);
+
+    const role = (user?.role || '').toLowerCase();
+    const ev = (item.event_type || '').toUpperCase();
+    const payload = item.payload || {};
+    const screen = (payload.screen || '').toLowerCase();
+    const textHint = `${item.title || ''} ${item.message || ''}`.toLowerCase();
+
+    const dispatchSubNav = (targetRole, subTab) => {
+      const navDetail = { role: targetRole, subTab, notification: item, ts: Date.now() };
+      window.__eduflowPendingNav = navDetail;
+      window.dispatchEvent(new CustomEvent('eduflow:navigate', { detail: navDetail }));
+    };
+
+    if (onNavigate) {
+      if (ev.includes('ANNOUNCEMENT') || ev.includes('BROADCAST') || screen === 'announcements') {
+        onNavigate('announcements');
+      } else if (role === 'admin') {
+        if (ev.includes('GATE') || screen === 'gatepass' || textHint.includes('gate pass')) {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'gate_passes');
+        } else if (ev.includes('DATESHEET') || screen === 'datesheet' || textHint.includes('datesheet')) {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'datesheets');
+        } else if (ev.includes('TIMETABLE') || screen === 'timetable' || textHint.includes('timetable')) {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'timetable');
+        } else if (ev.includes('MARKS') || ev.includes('RESULT') || ev.includes('EXAM') || screen === 'marks' || textHint.includes('marks')) {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'academics');
+        } else if (ev.includes('FEE') || screen === 'fees') {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'fees');
+        } else if (ev.includes('PARENT_LINK') || ev.includes('GUARDIAN') || ev.includes('PROFILE') || textHint.includes('parent link')) {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'profile_reviews');
+        } else if (ev.includes('PTC')) {
+          onNavigate('ptc_admin');
+        } else if (ev.includes('TICKET')) {
+          onNavigate('tickets');
+        } else if (ev.includes('RISK')) {
+          onNavigate('risk_cases');
+        } else if (ev.includes('CERTIFICATE')) {
+          onNavigate('certificates');
+        } else if (ev.includes('CHAT') || ev.includes('MESSAGE') || textHint.includes('message')) {
+          onNavigate('tickets');
+        } else {
+          onNavigate('admin_overview');
+          dispatchSubNav('admin', 'home');
+        }
+      } else if (['teacher', 'classteacher', 'subjectteacher'].includes(role)) {
+        onNavigate('teacher_attendance');
+        if (ev.includes('CHAT') || ev.includes('MESSAGE') || screen === 'chat' || textHint.includes('message')) {
+          dispatchSubNav('teacher', 'messages');
+        } else if (ev.includes('GATE') || screen === 'gatepass' || textHint.includes('gate pass')) {
+          dispatchSubNav('teacher', 'gatepass');
+        } else if (ev.includes('HOMEWORK') || screen === 'homework' || textHint.includes('homework')) {
+          dispatchSubNav('teacher', 'homework');
+        } else if (ev.includes('DATESHEET') || screen === 'datesheet' || textHint.includes('datesheet')) {
+          dispatchSubNav('teacher', 'datesheet');
+        } else if (ev.includes('RESULT') || textHint.includes('result')) {
+          dispatchSubNav('teacher', 'results');
+        } else if (ev.includes('MARKS') || screen === 'marks' || textHint.includes('marks')) {
+          dispatchSubNav('teacher', 'marks');
+        } else if (ev.includes('LEAVE') || screen === 'leaves' || textHint.includes('leave')) {
+          dispatchSubNav('teacher', 'leaves');
+        } else if (ev.includes('TIMETABLE') || screen === 'timetable' || textHint.includes('timetable')) {
+          dispatchSubNav('teacher', 'schedule');
+        } else if (ev.includes('ATTENDANCE') || screen === 'attendance') {
+          dispatchSubNav('teacher', 'attendance');
+        } else {
+          dispatchSubNav('teacher', 'attendance');
+        }
+      } else if (role === 'parent') {
+        onNavigate('parent_portal');
+        if (ev.includes('CHAT') || ev.includes('MESSAGE') || screen === 'chat') {
+          dispatchSubNav('parent', 'chat');
+        } else if (ev.includes('GATE') || screen === 'gatepass') {
+          dispatchSubNav('parent', 'gatepass');
+        } else if (ev.includes('HOMEWORK') || screen === 'homework') {
+          dispatchSubNav('parent', 'homework');
+        } else if (ev.includes('DATESHEET') || screen === 'datesheet') {
+          dispatchSubNav('parent', 'datesheet');
+        } else if (ev.includes('MARKS') || ev.includes('RESULT') || screen === 'marks') {
+          dispatchSubNav('parent', 'academic');
+        } else if (ev.includes('FEE') || screen === 'fees') {
+          dispatchSubNav('parent', 'fees');
+        } else if (ev.includes('LEAVE') || screen === 'leaves') {
+          dispatchSubNav('parent', 'leaves');
+        } else if (ev.includes('ATTENDANCE') || ev.includes('ABSENCE')) {
+          dispatchSubNav('parent', 'attendance_view');
+        } else if (ev.includes('TIMETABLE')) {
+          dispatchSubNav('parent', 'schedule');
+        }
+      } else if (role === 'student') {
+        onNavigate('student_portal');
+        if (ev.includes('HOMEWORK') || screen === 'homework') {
+          dispatchSubNav('student', 'homework');
+        } else if (ev.includes('MARKS') || ev.includes('RESULT')) {
+          dispatchSubNav('student', 'marks');
+        } else {
+          dispatchSubNav('student', 'dashboard');
+        }
+      }
+    }
+    setIsOpen(false);
   };
 
   const filtered = notifications.filter(n => {
@@ -310,13 +460,7 @@ export default function NotificationDropdown({ user, onNavigate }) {
                 return (
                   <div
                     key={item.id}
-                    onClick={() => {
-                      if (isUnread) handleMarkRead(item.id);
-                      if (onNavigate && item.event_type?.includes('ANNOUNCEMENT')) {
-                        onNavigate('announcements');
-                        setIsOpen(false);
-                      }
-                    }}
+                    onClick={() => handleNotificationClick(item, isUnread)}
                     style={{
                       padding: '10px 16px',
                       display: 'flex',

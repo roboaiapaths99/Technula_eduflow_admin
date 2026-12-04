@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
+import { sanitizeMobileInput, validateIndianMobile } from '../../utils/phoneValidation';
 import {
   Users, Plus, Search, CheckCircle2, AlertCircle, RefreshCw,
   Clock, ArrowUpRight, ArrowDownLeft, X, Filter
@@ -266,11 +267,20 @@ export default function VisitorLogManager({ user }) {
                 <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Phone Number *</label>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  pattern="[6-9][0-9]{9}"
                   required
                   value={form.visitor_phone}
-                  onChange={(e) => setForm({ ...form, visitor_phone: e.target.value })}
+                  onChange={(e) => setForm({ ...form, visitor_phone: sanitizeMobileInput(e.target.value) })}
+                  placeholder="10-digit mobile number"
                   style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}
                 />
+                {form.visitor_phone && validateIndianMobile(form.visitor_phone, { required: true, label: 'Phone Number' }) && (
+                  <div style={{ fontSize: '11px', color: '#dc2626', marginTop: '4px' }}>
+                    {validateIndianMobile(form.visitor_phone, { required: true, label: 'Phone Number' })}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>

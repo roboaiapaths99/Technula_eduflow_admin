@@ -24,6 +24,8 @@ export default function DatesheetManager({ user }) {
   const [aiError, setAiError] = useState(null);
   const [creatingFromAi, setCreatingFromAi] = useState(false);
   const [dragActive, setDragActive] = useState(false);
+  const [dsFilters, setDsFilters] = useState({ academic_year: '', grade: '', section: '', subject_name: '' });
+  const [expandedCards, setExpandedCards] = useState({});
 
   const handleAiDrag = (e) => {
     e.preventDefault();
@@ -107,12 +109,12 @@ export default function DatesheetManager({ user }) {
 
   useEffect(() => {
     loadDatesheets();
-  }, []);
+  }, [dsFilters]);
 
   const loadDatesheets = async () => {
     setLoading(true);
     try {
-      const data = await api.getAdminDatesheets();
+      const data = await api.getAdminDatesheets(dsFilters);
       setDatesheets(data || []);
     } catch (err) {
       setError(err.message || 'Failed to load datesheets');
@@ -261,68 +263,112 @@ export default function DatesheetManager({ user }) {
         </div>
       )}
 
+      {/* Filters Bar */}
+      <div className="tech-card" style={{ padding: '14px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', alignItems: 'end' }}>
+        <div>
+          <label className="form-label">Academic Year</label>
+          <input className="form-input" placeholder="e.g. 2026-27" value={dsFilters.academic_year} onChange={(e) => setDsFilters({ ...dsFilters, academic_year: e.target.value })} />
+        </div>
+        <div>
+          <label className="form-label">Class</label>
+          <input className="form-input" placeholder="e.g. 8" value={dsFilters.grade} onChange={(e) => setDsFilters({ ...dsFilters, grade: e.target.value })} />
+        </div>
+        <div>
+          <label className="form-label">Section</label>
+          <input className="form-input" placeholder="e.g. A" value={dsFilters.section} onChange={(e) => setDsFilters({ ...dsFilters, section: e.target.value })} />
+        </div>
+        <div>
+          <label className="form-label">Subject</label>
+          <input className="form-input" placeholder="Search subject..." value={dsFilters.subject_name} onChange={(e) => setDsFilters({ ...dsFilters, subject_name: e.target.value })} />
+        </div>
+        <button className="btn-secondary" onClick={() => setDsFilters({ academic_year: '', grade: '', section: '', subject_name: '' })}>
+          Clear Filters
+        </button>
+      </div>
+
       {/* Datesheets Cards Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '16px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: '16px' }}>
         {datesheets.length === 0 ? (
           <div className="tech-card" style={{ padding: '30px', textAlign: 'center', color: '#94a3b8', gridColumn: '1 / -1' }}>
-            No exam datesheets created yet. Click "Create Datesheet" above.
+            No exam datesheets match the selected filters.
           </div>
         ) : (
-          datesheets.map((d) => (
+          datesheets.map((d) => {
+            const isExp = Boolean(expandedCards[d.id]);
+            const shownEntries = isExp ? d.entries : d.entries.slice(0, 5);
+            return (
             <div key={d.id} className="tech-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', flexWrap: 'wrap' }}>
                   <span className="pill" style={{ background: d.is_published ? '#dcfce7' : '#fef3c7', color: d.is_published ? '#15803d' : '#b45309' }}>
                     {d.is_published ? 'Published to Parents' : 'Draft Mode'}
                   </span>
-                  <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                    Class {d.grade}-{d.section}
+                  <span className="pill pill-indigo" style={{ fontSize: '11.5px' }}>
+                    Classes: {d.grade} {d.section && d.section !== 'ALL' ? `(${d.section})` : ''}
                   </span>
                 </div>
 
                 <h4 style={{ fontSize: '17px', fontWeight: 800, margin: '12px 0 6px 0', color: 'var(--text-primary)' }}>
                   {d.title}
                 </h4>
-                <div style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>
-                  Academic Session: <strong>{d.academic_year}</strong> • {d.entries_count} Papers
+                <div style={{ fontSize: '12.5px', color: 'var(--text-secondary)' }}>
+                  Academic Year: <strong>{d.academic_year}</strong> • Unique Subjects: <strong>{d.unique_subjects_count ?? d.entries_count}</strong> • Total Papers: <strong>{d.total_papers_count ?? d.entries_count}</strong>
                 </div>
 
-                {/* Next 3 papers quick preview */}
-                <div style={{ marginTop: '14px', borderTop: '1px solid #e2e8f0', paddingTop: '10px' }}>
-                  {d.entries.slice(0, 3).map((e, idx) => (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0', color: '#475569' }}>
-                      <span style={{ fontWeight: 600 }}>{e.subject_name}</span>
-                      <span>{e.exam_date} ({e.start_time})</span>
+                {/* Grouped Schedule Rows */}
+                <div style={{ marginTop: '14px', borderTop: '1px solid #e2e8f0', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {shownEntries.map((e, idx) => (
+                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '12px', padding: '6px 8px', background: '#f8fafc', borderRadius: '8px', color: '#334155' }}>
+                      <div>
+                        <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{e.subject_name}</div>
+                        {e.applicable_classes?.length > 0 && (
+                          <div style={{ fontSize: '11px', color: 'var(--primary)', fontWeight: 600, marginTop: '2px' }}>
+                            {e.applicable_classes.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                      <div style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontWeight: 600 }}>{e.exam_date}</div>
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{e.start_time}{e.end_time ? `–${e.end_time}` : ''}</div>
+                      </div>
                     </div>
                   ))}
-                  {d.entries.length > 3 && (
-                    <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
-                      + {d.entries.length - 3} more subjects
-                    </div>
+                  {d.entries.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedCards((p) => ({ ...p, [d.id]: !p[d.id] }))}
+                      style={{ background: 'none', border: 'none', color: 'var(--primary)', fontSize: '12px', fontWeight: 700, cursor: 'pointer', textAlign: 'left', padding: '4px 0' }}
+                    >
+                      {isExp ? 'Show fewer subjects' : `+ Show all ${d.entries.length} scheduled subjects`}
+                    </button>
                   )}
                 </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '18px', borderTop: '1px solid #e2e8f0', paddingTop: '12px' }}>
-                <button
-                  onClick={() => handleTogglePublish(d.id)}
-                  style={{
-                    background: d.is_published ? '#f1f5f9' : '#10b981',
-                    color: d.is_published ? '#475569' : '#fff',
-                    border: 'none',
-                    borderRadius: '6px',
-                    padding: '6px 12px',
-                    fontSize: '12px',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '4px'
-                  }}
-                >
-                  {d.is_published ? <EyeOff size={13} /> : <Eye size={13} />}
-                  {d.is_published ? 'Unpublish' : 'Publish'}
-                </button>
+                {d.can_manage !== false ? (
+                  <button
+                    onClick={() => handleTogglePublish(d.id)}
+                    style={{
+                      background: d.is_published ? '#f1f5f9' : '#10b981',
+                      color: d.is_published ? '#475569' : '#fff',
+                      border: 'none',
+                      borderRadius: '6px',
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    {d.is_published ? <EyeOff size={13} /> : <Eye size={13} />}
+                    {d.is_published ? 'Unpublish' : 'Publish'}
+                  </button>
+                ) : (
+                  <span className="pill" style={{ background: '#f1f5f9', color: '#475569', fontSize: '11px' }}>View Only</span>
+                )}
 
                 <div style={{ display: 'flex', gap: '6px' }}>
                   {d.pdf_url && (
@@ -336,16 +382,19 @@ export default function DatesheetManager({ user }) {
                       <FileText size={13} /> PDF
                     </a>
                   )}
-                  <button
-                    onClick={() => handleDelete(d.id, d.title)}
-                    style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '6px' }}
-                  >
-                    <Trash2 size={15} />
-                  </button>
+                  {d.can_manage !== false && (
+                    <button
+                      onClick={() => handleDelete(d.id, d.title)}
+                      style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '6px' }}
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
 

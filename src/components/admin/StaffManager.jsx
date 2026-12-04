@@ -22,6 +22,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api } from '../../api';
+import { sanitizeMobileInput, validateIndianMobile } from '../../utils/phoneValidation';
 
 const DEFAULT_ROLES = [
   { id: 'teacher', label: 'Teacher / Faculty', color: '#2563eb', bg: '#eff6ff' },
@@ -59,6 +60,7 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [selectedRoleFilter, setSelectedRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('active'); // 'active' | 'inactive'
   
   // Modals state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -98,7 +100,7 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
       setLoading(true);
       setError(null);
       const [usersRes, subRes, rolesRes] = await Promise.allSettled([
-        api.adminListUsers(),
+        api.adminListUsers(undefined, undefined, undefined, undefined, true),
         api.getCurrentSubscription(),
         api.getAvailableRoles(),
       ]);
@@ -106,8 +108,16 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
       if (usersRes.status === 'fulfilled') {
         const val = usersRes.value || {};
         const users = Array.isArray(val) ? val : (val.items || val.users || []);
-        // Exclude pure parent or student roles from staff view
-        const staff = users.filter((u) => u.role !== 'parent' && u.role !== 'student');
+        // Exclude pure parent or student roles from staff view, normalize name
+        const staff = users
+          .filter((u) => {
+            const rl = (u.role || '').toLowerCase();
+            return rl !== 'parent' && rl !== 'student';
+          })
+          .map((u) => ({
+            ...u,
+            name: u.full_name || u.name || u.email || 'Staff Member',
+          }));
         setStaffList(staff);
       }
 
@@ -141,6 +151,11 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
   const handleCreateStaff = async (e) => {
     e.preventDefault();
     setError(null);
+    const phoneErr = validateIndianMobile(formData.phone, { label: 'Staff Phone Number' });
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
     setSubmitting(true);
 
     try {
@@ -152,8 +167,8 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
         : (formData.role !== 'teacher' && formData.role !== 'staff' && formData.role !== 'admin' ? formData.role : undefined);
 
       const payload = {
-        name: formData.name.trim(),
-        email: formData.email.trim(),
+        full_name: formData.name.trim(),
+        email: formData.email.trim().toLowerCase(),
         password: formData.password || 'Staff@123',
         phone: formData.phone.trim() || undefined,
         role: finalRole,
@@ -188,7 +203,7 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
 
     try {
       await api.updateAdminUser(editingStaff.id, {
-        name: editingStaff.name,
+        full_name: editingStaff.name,
         email: editingStaff.email,
         phone: editingStaff.phone,
         role: editingStaff.role,
@@ -286,6 +301,35 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
     }
   };
 
+  const handleRevokeAllPermissions = async (staff) => {
+    if (!window.confirm(`Revoke all feature permissions for ${staff.name}? Their account will remain active, but all module permissions will be turned off.`)) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await api.revokeStaffPermissions(staff.id);
+      setSuccessMsg(`Revoked all feature permissions for ${staff.name}.`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to revoke permissions.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleReactivateStaff = async (staff) => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      await api.reactivateAdminUser(staff.id);
+      setSuccessMsg(`Reactivated account for ${staff.name}.`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to reactivate account.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleDeleteStaff = async () => {
     if (!deleteConfirmStaff) return;
     setError(null);
@@ -321,21 +365,26 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
   // Filtered staff
   const filteredStaff = useMemo(() => {
     return staffList.filter((s) => {
+      const isActiveRow = s.is_active !== false && !s.deleted_at;
+      if (statusFilter === 'active' && !isActiveRow) return false;
+      if (statusFilter === 'inactive' && isActiveRow) return false;
+
       const q = search.toLowerCase();
       const matchQuery =
-        s.name?.toLowerCase().includes(q) ||
-        s.email?.toLowerCase().includes(q) ||
-        s.phone?.includes(q) ||
-        s.custom_role?.toLowerCase().includes(q);
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.full_name || '').toLowerCase().includes(q) ||
+        (s.email || '').toLowerCase().includes(q) ||
+        (s.phone || '').includes(q) ||
+        (s.custom_role || '').toLowerCase().includes(q);
 
       const matchRole =
         selectedRoleFilter === 'all' ||
-        s.role === selectedRoleFilter ||
+        (s.role || '').toLowerCase() === selectedRoleFilter.toLowerCase() ||
         s.custom_role === selectedRoleFilter;
 
       return matchQuery && matchRole;
     });
-  }, [staffList, search, selectedRoleFilter]);
+  }, [staffList, search, selectedRoleFilter, statusFilter]);
 
   // Quota computations
   const teacherCount = staffList.filter((s) => s.role === 'teacher' || s.custom_role?.includes('teach')).length;
@@ -581,6 +630,39 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
               </option>
             ))}
           </select>
+
+          <div style={{ display: 'inline-flex', border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden' }}>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('active')}
+              style={{
+                padding: '8px 12px',
+                border: 'none',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: statusFilter === 'active' ? 'var(--primary, #2563eb)' : '#f8fafc',
+                color: statusFilter === 'active' ? '#fff' : '#475569',
+              }}
+            >
+              Active ({staffList.filter((s) => s.is_active !== false && !s.deleted_at).length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('inactive')}
+              style={{
+                padding: '8px 12px',
+                border: 'none',
+                fontSize: '12px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: statusFilter === 'inactive' ? '#dc2626' : '#f8fafc',
+                color: statusFilter === 'inactive' ? '#fff' : '#475569',
+              }}
+            >
+              Inactive ({staffList.filter((s) => s.is_active === false || s.deleted_at).length})
+            </button>
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -721,7 +803,7 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
 
                       {/* Role Badge */}
                       <td style={{ padding: '12px 16px' }}>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                           <span
                             style={{
                               padding: '4px 10px',
@@ -731,9 +813,18 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
                               color: roleConfig.color,
                               background: roleConfig.bg,
                               border: `1px solid ${roleConfig.color}22`,
+                              width: 'fit-content',
                             }}
                           >
                             {staff.custom_role ? `Custom: ${staff.custom_role}` : roleConfig.label}
+                          </span>
+                          {Array.isArray(staff.assignments) && staff.assignments.length > 0 && (
+                            <span style={{ fontSize: '11px', color: '#475569' }}>
+                              Classes: {staff.assignments.map((a) => `${a.grade}-${a.section}`).join(', ')}
+                            </span>
+                          )}
+                          <span style={{ fontSize: '10.5px', color: '#64748b' }}>
+                            Permissions: {Object.values(staff.permissions || {}).filter(Boolean).length} enabled
                           </span>
                         </div>
                       </td>
@@ -795,25 +886,62 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
                             <Mail size={14} />
                           </button>
 
-                          <button
-                            onClick={() => handleOpenPermissions(staff)}
-                            title="Configure Feature Access & Permissions"
-                            style={{
-                              padding: '5px 10px',
-                              borderRadius: '6px',
-                              border: '1px solid #c7d2fe',
-                              background: '#eff6ff',
-                              color: '#3b82f6',
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              fontSize: '12px',
-                              fontWeight: 700,
-                            }}
-                          >
-                            <Shield size={13} /> Permissions
-                          </button>
+                          {staff.is_active !== false ? (
+                            <>
+                              <button
+                                onClick={() => handleOpenPermissions(staff)}
+                                title="Configure Feature Access & Permissions"
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #c7d2fe',
+                                  background: '#eff6ff',
+                                  color: '#3b82f6',
+                                  cursor: 'pointer',
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                <Shield size={13} /> Permissions
+                              </button>
+                              <button
+                                onClick={() => handleRevokeAllPermissions(staff)}
+                                title="Revoke All Feature Permissions (Keep Account Active)"
+                                style={{
+                                  padding: '5px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #fed7aa',
+                                  background: '#fff7ed',
+                                  color: '#c2410c',
+                                  cursor: 'pointer',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                Revoke
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => handleReactivateStaff(staff)}
+                              title="Reactivate Staff Account"
+                              style={{
+                                padding: '5px 10px',
+                                borderRadius: '6px',
+                                border: '1px solid #a7f3d0',
+                                background: '#ecfdf5',
+                                color: '#059669',
+                                cursor: 'pointer',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                              }}
+                            >
+                              Reactivate
+                            </button>
+                          )}
 
                           <button
                             onClick={() => {
@@ -1015,9 +1143,11 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
                 </label>
                 <input
                   type="tel"
-                  placeholder="+91 9876543210"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
                   value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, phone: sanitizeMobileInput(e.target.value) })}
                   style={{
                     width: '100%',
                     padding: '9px 12px',
@@ -1232,8 +1362,11 @@ export default function StaffManager({ schoolId, onUpgradeClick }) {
                 </label>
                 <input
                   type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="10-digit mobile number"
                   value={editingStaff.phone || ''}
-                  onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })}
+                  onChange={(e) => setEditingStaff({ ...editingStaff, phone: sanitizeMobileInput(e.target.value) })}
                   style={{
                     width: '100%',
                     padding: '9px 12px',

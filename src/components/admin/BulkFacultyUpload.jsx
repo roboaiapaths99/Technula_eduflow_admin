@@ -53,8 +53,54 @@ export default function BulkFacultyUpload({ schoolId, onClose = () => {}, onSucc
     }
   };
 
+  const parseCsvText = (rawText) => {
+    const text = String(rawText || '').replace(/^\uFEFF/, '');
+    const records = [];
+    let currentRow = [];
+    let currentVal = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      const next = text[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && next === '"') {
+          currentVal += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = false;
+        } else {
+          currentVal += ch;
+        }
+      } else if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        currentRow.push(currentVal.trim());
+        currentVal = '';
+      } else if (ch === '\r' && next === '\n') {
+        currentRow.push(currentVal.trim());
+        if (currentRow.some((c) => c !== '')) records.push(currentRow);
+        currentRow = [];
+        currentVal = '';
+        i++;
+      } else if (ch === '\n' || ch === '\r') {
+        currentRow.push(currentVal.trim());
+        if (currentRow.some((c) => c !== '')) records.push(currentRow);
+        currentRow = [];
+        currentVal = '';
+      } else {
+        currentVal += ch;
+      }
+    }
+    if (currentVal !== '' || currentRow.length > 0) {
+      currentRow.push(currentVal.trim());
+      if (currentRow.some((c) => c !== '')) records.push(currentRow);
+    }
+    return records;
+  };
+
   const processSelectedFile = (selectedFile) => {
-    if (!selectedFile.name.endsWith('.csv')) {
+    if (!selectedFile.name.toLowerCase().endsWith('.csv')) {
       setError('Please upload a standard CSV file (.csv format).');
       return;
     }
@@ -64,19 +110,17 @@ export default function BulkFacultyUpload({ schoolId, onClose = () => {}, onSucc
 
     const reader = new FileReader();
     reader.onload = async (evt) => {
-      const text = evt.target.result;
-      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-      if (lines.length < 2) {
+      const records = parseCsvText(evt.target.result);
+      if (records.length < 2) {
         setError('CSV file is empty or missing data rows.');
         return;
       }
 
-      const headers = lines[0].split(',').map((h) => h.trim().toLowerCase());
-      const rows = lines.slice(1).map((line) => {
-        const cells = line.split(',').map((c) => c.trim());
+      const headers = records[0].map((h) => h.replace(/^\uFEFF/, '').trim().toLowerCase());
+      const rows = records.slice(1).map((cells) => {
         const rowObj = {};
         headers.forEach((h, idx) => {
-          rowObj[h] = cells[idx] || '';
+          rowObj[h] = (cells[idx] || '').trim();
         });
         return rowObj;
       });
@@ -92,7 +136,28 @@ export default function BulkFacultyUpload({ schoolId, onClose = () => {}, onSucc
         setValidating(false);
       }
     };
-    reader.readAsText(selectedFile);
+    reader.readAsText(selectedFile, 'UTF-8');
+  };
+
+  const handleDownloadErrorReport = () => {
+    if (!previewData?.errors?.length) return;
+    const lines = ['row,name,email,field,reason'];
+    previewData.errors.forEach((err) => {
+      const feList = err.field_errors || (err.errors || []).map((r) => ({ field: 'general', reason: r }));
+      feList.forEach((fe) => {
+        const esc = (v) => `"${String(v || '').replace(/"/g, '""')}"`;
+        lines.push([err.row, esc(err.name), esc(err.email), esc(fe.field), esc(fe.reason)].join(','));
+      });
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'faculty_import_errors.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const handleCommit = async () => {
@@ -315,13 +380,23 @@ export default function BulkFacultyUpload({ schoolId, onClose = () => {}, onSucc
               {/* Error messages if any */}
               {previewData.errors && previewData.errors.length > 0 && (
                 <div style={{ padding: '14px', borderRadius: '10px', background: '#FFFBEB', border: '1px solid #FDE68A' }}>
-                  <div style={{ fontSize: '12px', fontWeight: 800, color: '#92400E', marginBottom: '6px' }}>
-                    ⚠️ {previewData.errors.length} Rows Have Errors (will be skipped during import):
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 800, color: '#92400E' }}>
+                      ⚠️ {previewData.errors.length} Rows Have Errors (will be skipped during import):
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDownloadErrorReport}
+                      className="btn-secondary"
+                      style={{ fontSize: '11px', padding: '4px 10px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      <Download size={12} /> Download Error Report
+                    </button>
                   </div>
-                  <div style={{ maxHeight: '100px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                  <div style={{ maxHeight: '110px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     {previewData.errors.map((err, i) => (
                       <div key={i} style={{ fontSize: '11.5px', color: '#B45309' }}>
-                        Row {err.row} ({err.name}): {err.errors.join(', ')}
+                        Row {err.row} ({err.name}): {err.errors.join(' | ')}
                       </div>
                     ))}
                   </div>
@@ -367,10 +442,54 @@ export default function BulkFacultyUpload({ schoolId, onClose = () => {}, onSucc
                 </div>
               </div>
 
+              {/* Quota / Empty-valid warning near actions */}
+              {previewData.exceeds_quota && (
+                <div
+                  style={{
+                    padding: '12px 16px',
+                    borderRadius: '10px',
+                    background: '#FEF2F2',
+                    border: '1px solid #FCA5A5',
+                    color: '#991B1B',
+                    fontSize: '12.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                  }}
+                >
+                  <AlertCircle size={18} color="#EF4444" style={{ flexShrink: 0 }} />
+                  <span>
+                    <strong>Staff quota exceeded:</strong> Adding {previewData.valid_rows.length} faculty requires{' '}
+                    {previewData.valid_rows.length} slots, but only{' '}
+                    <strong>{previewData.available_slots ?? Math.max(0, (previewData.max_staff || 0) - (previewData.current_staff || 0))}</strong>{' '}
+                    slot(s) remain ({previewData.current_staff}/{previewData.max_staff} active staff). Reduce the CSV rows or deactivate unused staff accounts.
+                  </span>
+                </div>
+              )}
+
+              {!previewData.exceeds_quota && previewData.valid_rows.length === 0 && (
+                <div
+                  style={{
+                    padding: '12px 16px',
+                    borderRadius: '10px',
+                    background: '#FEF2F2',
+                    border: '1px solid #FCA5A5',
+                    color: '#991B1B',
+                    fontSize: '12.5px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                  }}
+                >
+                  <AlertCircle size={18} color="#EF4444" style={{ flexShrink: 0 }} />
+                  <span>No valid faculty rows to enroll. Fix the row errors above or upload a corrected CSV.</span>
+                </div>
+              )}
+
               {/* Actions */}
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
                 <button
-                  onClick={() => { setFile(null); setPreviewData(null); }}
+                  onClick={() => { setFile(null); setPreviewData(null); setError(null); }}
                   className="btn-secondary"
                   disabled={committing}
                 >
@@ -380,7 +499,21 @@ export default function BulkFacultyUpload({ schoolId, onClose = () => {}, onSucc
                   onClick={handleCommit}
                   className="btn-primary"
                   disabled={committing || previewData.valid_rows.length === 0 || previewData.exceeds_quota}
-                  style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+                  title={
+                    previewData.exceeds_quota
+                      ? 'Staff quota exceeded for your current plan'
+                      : previewData.valid_rows.length === 0
+                      ? 'No valid rows to enroll'
+                      : ''
+                  }
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    ...((committing || previewData.valid_rows.length === 0 || previewData.exceeds_quota)
+                      ? { opacity: 0.55, cursor: 'not-allowed' }
+                      : {}),
+                  }}
                 >
                   {committing ? (
                     <>

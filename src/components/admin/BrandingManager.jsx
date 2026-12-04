@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
+import { applySchoolTheme, getContrastTextColor } from '../../utils/schoolTheme';
 import {
   Palette, Upload, Save, CheckCircle2, AlertCircle, Cake,
   ShieldCheck, Sparkles, RefreshCw, Send
@@ -34,13 +35,15 @@ export default function BrandingManager({ user, onBrandingUpdated }) {
         api.getTodayBirthdays().catch(() => null),
       ]);
       if (brand) {
-        setBranding({
+        const nextBrand = {
           brand_color: brand.brand_color || '#635bff',
           powered_by_text: brand.powered_by_text || 'Powered by Technula-Gaj',
           logo_url: brand.logo_url || '',
           parent_profile_approval_required: brand.parent_profile_approval_required || false,
           birthday_template: brand.birthday_template || 'Dear Parent, {school_name} extends warmest wishes to {student_name} (Class {grade}) on their Birthday! May this year bring happiness and success! 🎂🎉',
-        });
+        };
+        setBranding(nextBrand);
+        applySchoolTheme(nextBrand.brand_color);
       }
       setBirthdaysToday(bdays);
     } catch (err) {
@@ -71,6 +74,7 @@ export default function BrandingManager({ user, onBrandingUpdated }) {
     setError(null);
     try {
       await api.updateSchoolBranding(branding);
+      applySchoolTheme(branding.brand_color);
       setMessage('Branding and configuration preferences updated.');
       if (onBrandingUpdated) onBrandingUpdated(branding);
     } catch (err) {
@@ -123,15 +127,33 @@ export default function BrandingManager({ user, onBrandingUpdated }) {
               <input
                 type="color"
                 value={branding.brand_color}
-                onChange={(e) => setBranding({ ...branding, brand_color: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBranding({ ...branding, brand_color: val });
+                  applySchoolTheme(val);
+                }}
                 style={{ width: '42px', height: '42px', border: 'none', borderRadius: '8px', cursor: 'pointer', padding: 0 }}
               />
               <input
                 type="text"
                 value={branding.brand_color}
-                onChange={(e) => setBranding({ ...branding, brand_color: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setBranding({ ...branding, brand_color: val });
+                  if (/^#[0-9a-fA-F]{6}$/.test(val.trim())) applySchoolTheme(val.trim());
+                }}
                 style={{ width: '120px', padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', fontWeight: 700 }}
               />
+              <span style={{
+                padding: '6px 12px',
+                borderRadius: '999px',
+                background: branding.brand_color,
+                color: getContrastTextColor(branding.brand_color),
+                fontSize: '11.5px',
+                fontWeight: 700,
+              }}>
+                Live Label Preview
+              </span>
             </div>
             <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px' }}>
               Applies across headers, buttons, pills, and mobile PWA tint.
@@ -158,9 +180,10 @@ export default function BrandingManager({ user, onBrandingUpdated }) {
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '8px' }}>
             {branding.logo_url ? (
               <img
-                src={branding.logo_url.startsWith('http') ? branding.logo_url : `${API_BASE || 'http://localhost:8000'}${branding.logo_url}`}
+                src={resolveAssetUrl(branding.logo_url)}
                 alt="Logo"
-                style={{ width: '56px', height: '56px', borderRadius: '10px', objectFit: 'cover', border: '1px solid #cbd5e1' }}
+                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                style={{ width: '56px', height: '56px', borderRadius: '10px', objectFit: 'contain', border: '1px solid #cbd5e1', background: '#fff' }}
               />
             ) : (
               <div style={{ width: '56px', height: '56px', borderRadius: '10px', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b', fontSize: '20px', fontWeight: 800 }}>

@@ -310,6 +310,21 @@ button, input, select, textarea {
   background-color: rgba(99, 91, 255, 0.02);
 }
 
+/* Responsive Topbar Navigation & Mobile Overflow Safety */
+html, body {
+  overflow-x: hidden;
+  max-width: 100vw;
+}
+
+@media (max-width: 1024px) {
+  .desktop-nav {
+    display: none !important;
+  }
+  .mobile-menu-btn {
+    display: inline-flex !important;
+  }
+}
+
 /* PWA Bottom Navigation Bar on Mobile */
 @media (max-width: 768px) {
   .pwa-bottom-bar {

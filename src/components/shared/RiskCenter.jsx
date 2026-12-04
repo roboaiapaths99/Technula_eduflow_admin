@@ -9,7 +9,9 @@ export default function RiskCenter({ user }) {
   const schoolId = user?.school_id;
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
-  const [filterSeverity, setFilterSeverity] = useState('ALL');
+  const [error, setError] = useState(null);
+  const [filterSeverity, setFilterSeverity] = useState('CRITICAL');
+  const [searchQuery, setSearchQuery] = useState('');
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [studentDetails, setStudentDetails] = useState(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
@@ -22,14 +24,16 @@ export default function RiskCenter({ user }) {
 
   const loadRiskData = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await api.getRiskPredictionSchool(schoolId);
       setData(res);
-      if (res.students && res.students.length > 0) {
-        setSelectedStudent(res.students[0]);
-      }
+      const list = res.students || [];
+      const firstCritical = list.find((s) => s.severity === 'CRITICAL') || list.find((s) => s.severity !== 'SAFE') || null;
+      setSelectedStudent(firstCritical);
     } catch (e) {
       console.error('Failed to load risk prediction data:', e);
+      setError(e.message || 'Failed to load risk prediction data.');
     } finally {
       setLoading(false);
     }
@@ -78,10 +82,17 @@ export default function RiskCenter({ user }) {
     }
   };
 
-  const studentsList = data?.students || [];
-  const filteredStudents = studentsList.filter(
-    (s) => filterSeverity === 'ALL' || s.severity === filterSeverity
-  );
+  const studentsList = (data?.students || []).filter((s) => s.severity !== 'SAFE');
+  const filteredStudents = studentsList.filter((s) => {
+    const matchesSeverity = filterSeverity === 'ALL' || s.severity === filterSeverity;
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      (s.name || '').toLowerCase().includes(q) ||
+      (s.admission_no || '').toLowerCase().includes(q) ||
+      `${s.grade || ''}-${s.section || ''}`.toLowerCase().includes(q);
+    return matchesSeverity && matchesSearch;
+  });
   const summary = data?.severity_summary || { CRITICAL: 0, HIGH: 0, MEDIUM: 0, SAFE: 0 };
 
   return (
@@ -108,6 +119,11 @@ export default function RiskCenter({ user }) {
       </div>
 
       {/* KPI Heatmap Summary Bar */}
+      {error && (
+        <div style={{ marginBottom: '18px', padding: '12px 16px', borderRadius: '10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', fontSize: '13px', fontWeight: 600 }}>
+          {error}
+        </div>
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '24px' }}>
         <div className="kpi-card" style={{ borderTop: '4px solid #ef4444' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -152,28 +168,11 @@ export default function RiskCenter({ user }) {
               <AlertCircle size={16} color="#2563eb" />
             </div>
           </div>
-          <div style={{ fontSize: '26px', fontWeight: 900, marginTop: '8px', color: '#0f172a', letterSpacing: '-0.02em' }}>
+            <div style={{ fontSize: '26px', fontWeight: 900, marginTop: '8px', color: '#0f172a', letterSpacing: '-0.02em' }}>
             {summary.MEDIUM} <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748b' }}>Students</span>
           </div>
           <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
             Single subject warning flags
-          </div>
-        </div>
-
-        <div className="kpi-card" style={{ borderTop: '4px solid #10b981' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669', letterSpacing: '0.05em' }}>
-              ON TRACK / SAFE
-            </span>
-            <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#ecfdf5', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <CheckCircle2 size={16} color="#059669" />
-            </div>
-          </div>
-          <div style={{ fontSize: '26px', fontWeight: 900, marginTop: '8px', color: '#0f172a', letterSpacing: '-0.02em' }}>
-            {summary.SAFE} <span style={{ fontSize: '14px', fontWeight: 600, color: '#64748b' }}>Students</span>
-          </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-            Consistent academic trajectory
           </div>
         </div>
       </div>
@@ -188,8 +187,8 @@ export default function RiskCenter({ user }) {
             </h3>
 
             {/* Severity Filter */}
-            <div style={{ display: 'flex', gap: '5px' }}>
-              {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM', 'SAFE'].map((lvl) => (
+            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+              {['CRITICAL', 'HIGH', 'MEDIUM', 'ALL'].map((lvl) => (
                 <button
                   key={lvl}
                   onClick={() => setFilterSeverity(lvl)}
@@ -200,6 +199,15 @@ export default function RiskCenter({ user }) {
               ))}
             </div>
           </div>
+
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by student name, admission no, or class..."
+            className="input-field"
+            style={{ width: '100%', marginBottom: '12px', fontSize: '12px', padding: '8px 12px' }}
+          />
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '550px', overflowY: 'auto' }}>
             {filteredStudents.length === 0 ? (
@@ -328,11 +336,22 @@ export default function RiskCenter({ user }) {
                     Subjects Requiring Focus
                   </h4>
                   <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                    {selectedStudent.weak_subjects.map((ws, idx) => (
-                      <div key={idx} style={{ background: '#FEF3C7', padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: 700, color: '#92400E' }}>
-                        {ws.subject}: {ws.average_score}% ({ws.severity})
-                      </div>
-                    ))}
+                    {selectedStudent.weak_subjects.map((ws, idx) => {
+                      const isCrit = ws.severity === 'CRITICAL';
+                      return (
+                        <div key={idx} style={{
+                          background: isCrit ? '#FEE2E2' : '#FEF3C7',
+                          border: `1px solid ${isCrit ? '#FECACA' : '#FDE68A'}`,
+                          padding: '5px 10px',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          color: isCrit ? '#991B1B' : '#92400E',
+                        }}>
+                          {ws.subject}: {ws.average_score}%
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -343,7 +362,7 @@ export default function RiskCenter({ user }) {
                   <Sparkles size={15} color="var(--primary)" /> Pedagogical Action Plan
                 </h4>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {(selectedStudent.recommendations || []).map((rec, idx) => (
+                  {(selectedStudent.recommendations || []).slice(0, 3).map((rec, idx) => (
                     <div key={idx} style={{ background: 'var(--primary-light)', borderRadius: '6px', padding: '10px 14px', border: '1px solid var(--primary-border)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', fontWeight: 800, color: 'var(--primary)' }}>
                         <span>{rec.type.replace('_', ' ')}</span>

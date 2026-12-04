@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, setToken, setUser } from '../../api';
+import { api, getToken, setToken, setUser } from '../../api';
 import {
   Building2, Users, Shield, AlertTriangle, CheckCircle, XCircle, Search,
   Plus, Edit3, Trash2, LogIn, RefreshCw, Activity, ArrowUpRight, Lock,
@@ -88,11 +88,16 @@ export default function SuperAdminDashboard({ user, onImpersonateSuccess }) {
     try {
       setActionLoading(true);
       const res = await api.impersonateSchool(school.id);
+      const impersonatedUser = res.impersonated_user || res.user;
+      if (!res.access_token || !impersonatedUser) {
+        throw new Error('Invalid impersonation response from server.');
+      }
+      const previousToken = getToken();
       setToken(res.access_token);
-      setUser(res.user);
-      showToast(`Impersonating ${school.name} as ${res.user.full_name}`);
+      setUser(impersonatedUser);
+      showToast(`Impersonating ${school.name} as ${impersonatedUser.full_name}`);
       if (onImpersonateSuccess) {
-        onImpersonateSuccess(res.user);
+        onImpersonateSuccess(impersonatedUser, previousToken);
       } else {
         window.location.reload();
       }
@@ -150,6 +155,21 @@ export default function SuperAdminDashboard({ user, onImpersonateSuccess }) {
     } finally {
       setActionLoading(false);
     }
+  };
+
+  const handleOpenEdit = (school) => {
+    setSelectedSchool(school);
+    setEditForm({
+      name: school.name,
+      board: school.board || 'CBSE',
+      city: school.city || '',
+      state: school.state || '',
+      phone: school.phone || '',
+      max_students: school.max_students || 500,
+      max_teachers: school.max_teachers || 50,
+      subscription_plan: school.subscription_plan || 'starter',
+    });
+    setIsEditModalOpen(true);
   };
 
   const handleSaveEdit = async (e) => {
@@ -456,20 +476,7 @@ export default function SuperAdminDashboard({ user, onImpersonateSuccess }) {
 
                           <button
                             title="Edit Limits & Quotas"
-                            onClick={() => {
-                              setSelectedSchool(school);
-                              setEditForm({
-                                name: school.name,
-                                board: school.board || 'CBSE',
-                                city: school.city || '',
-                                state: school.state || '',
-                                phone: school.phone || '',
-                                max_students: school.max_students || 500,
-                                max_teachers: school.max_teachers || 50,
-                                subscription_plan: school.subscription_plan || 'starter',
-                              });
-                              setIsEditModalOpen(true);
-                            }}
+                            onClick={() => handleOpenEdit(school)}
                             style={{
                               padding: '7px 10px', background: 'var(--bg-main)',
                               color: 'var(--text-main)', border: '1px solid var(--border-color)',

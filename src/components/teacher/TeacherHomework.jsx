@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import { BookOpen, Plus, CheckCircle2, Clock, AlertCircle, Check, X, Edit2, Trash2, Paperclip } from 'lucide-react';
 
 export default function TeacherHomework({ schoolId, user, grade = '10', section = 'A' }) {
@@ -17,6 +18,7 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
     description: '',
     due_date: new Date(Date.now() + 2 * 86400000).toISOString().split('T')[0],
     priority: 'MEDIUM',
+    submission_mode: 'ONLINE_UPLOAD',
     attachment_url: '',
   });
 
@@ -32,7 +34,8 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
 
   // Selected Assignment Submissions Modal
   const [selectedHw, setSelectedHw] = useState(null);
-  const [students, setStudents] = useState([]);
+  const [submissionRoster, setSubmissionRoster] = useState([]);
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
   const [studentStatuses, setStudentStatuses] = useState({});
   const [savingSubmissions, setSavingSubmissions] = useState(false);
   const [message, setMessage] = useState(null);
@@ -41,14 +44,12 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [hw, subs, stList] = await Promise.all([
+      const [hw, subs] = await Promise.all([
         api.getClassHomework(schoolId, grade, section),
-        api.adminListSubjects().catch(() => []),
-        api.adminListStudents().catch(() => []),
+        api.adminListSubjects({ grade }).catch(() => []),
       ]);
       setHomeworkList(hw || []);
       setSubjects(subs || []);
-      setStudents(stList.filter((s) => s.grade === grade && s.section === section));
       if (subs && subs.length > 0 && !hwForm.subject_id) {
         setHwForm((prev) => ({ ...prev, subject_id: subs[0].id }));
       }
@@ -63,6 +64,15 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
   useEffect(() => {
     if (schoolId) loadData();
   }, [schoolId, grade, section]);
+
+  useRealtimeRefresh(['homework'], () => {
+    if (schoolId) {
+      loadData();
+      if (selectedHw) {
+        handleOpenSubmissions(selectedHw, true);
+      }
+    }
+  });
 
   const handleCreateHomework = async (e) => {
     e.preventDefault();
@@ -82,6 +92,7 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
         description: '',
         due_date: new Date(Date.now() + 2 * 86400000).toISOString().split('T')[0],
         priority: 'MEDIUM',
+        submission_mode: 'ONLINE_UPLOAD',
         attachment_url: '',
       });
       setAttachmentName('');
@@ -115,14 +126,53 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
     }
   };
 
-  const handleOpenSubmissions = (hw) => {
+  const handleOpenSubmissions = async (hw, silent = false) => {
     setSelectedHw(hw);
-    // Initialize all to SUBMITTED or NOT_SUBMITTED
-    const init = {};
-    students.forEach((s) => {
-      init[s.id] = 'SUBMITTED';
-    });
-    setStudentStatuses(init);
+    if (!silent) {
+      setLoadingSubmissions(true);
+      setSubmissionRoster([]);
+      setStudentStatuses({});
+    }
+    try {
+      const res = await api.getHomeworkSubmissions(hw.id);
+      const roster = res?.submissions || [];
+      setSubmissionRoster(roster);
+      const init = {};
+      roster.forEach((st) => {
+        init[st.student_id] = st.status || 'NOT_SUBMITTED';
+      });
+      setStudentStatuses(init);
+    } catch (err) {
+      if (!silent) {
+        setError(err.message || 'Failed to load student submission checklist');
+      }
+    } finally {
+      if (!silent) setLoadingSubmissions(false);
+    }
+  };
+
+  const [approvingId, setApprovingId] = useState(null);
+
+  const handleApproveSubmission = async (st) => {
+    if (!selectedHw) return;
+    setApprovingId(st.student_id);
+    try {
+      await api.approveHomeworkSubmission(selectedHw.id, st.student_id);
+      setStudentStatuses((prev) => ({ ...prev, [st.student_id]: 'APPROVED' }));
+      setSubmissionRoster((prev) =>
+        prev.map((row) =>
+          row.student_id === st.student_id
+            ? { ...row, status: 'APPROVED', is_approved: true }
+            : row
+        )
+      );
+      setMessage(`Approved ${st.student_name}'s homework and notified parent!`);
+      loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to approve homework');
+    } finally {
+      setApprovingId(null);
+    }
   };
 
   const handleSaveSubmissions = async () => {
@@ -221,6 +271,11 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
               <h4 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text-primary)', marginBottom: '6px' }}>
                 {hw.title}
               </h4>
+              <div style={{ marginBottom: '6px' }}>
+                <span className="pill" style={{ fontSize: '10px', background: hw.submission_mode === 'MANUAL_IN_SCHOOL' ? '#fef3c7' : '#e0f2fe', color: hw.submission_mode === 'MANUAL_IN_SCHOOL' ? '#92400e' : '#0369a1' }}>
+                  {hw.submission_mode === 'MANUAL_IN_SCHOOL' ? '🏫 In-School Manual Submission' : '📤 Student PDF/Image Upload'}
+                </span>
+              </div>
               <p style={{ fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.4', marginBottom: '8px' }}>
                 {hw.description || 'Complete exercises and submit notebooks.'}
               </p>
@@ -322,6 +377,19 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
               </div>
 
               <div>
+                <label style={{ fontSize: '12px', fontWeight: 600 }}>Submission Mode</label>
+                <select
+                  value={hwForm.submission_mode}
+                  onChange={(e) => setHwForm({ ...hwForm, submission_mode: e.target.value })}
+                  className="input-field"
+                  style={{ width: '100%', marginTop: '4px' }}
+                >
+                  <option value="ONLINE_UPLOAD">📤 Online Upload (Student uploads PDF / Image)</option>
+                  <option value="MANUAL_IN_SCHOOL">🏫 Manual Submission (Student submits in school)</option>
+                </select>
+              </div>
+
+              <div>
                 <label style={{ fontSize: '12px', fontWeight: 600 }}>Instructions / Description</label>
                 <textarea
                   placeholder="Detailed instructions for students and parents..."
@@ -395,42 +463,128 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
             <h4 style={{ fontSize: '16px', fontWeight: 800 }}>
               Submission Checklist: {selectedHw.title}
             </h4>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-              Check off students who have submitted their homework:
-            </p>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {students.map((st) => {
-                const isSub = studentStatuses[st.id] === 'SUBMITTED';
-                return (
-                  <div
-                    key={st.id}
-                    onClick={() => setStudentStatuses((prev) => ({
-                      ...prev,
-                      [st.id]: isSub ? 'NOT_SUBMITTED' : 'SUBMITTED'
-                    }))}
-                    style={{
-                      padding: '10px 14px',
-                      borderRadius: '8px',
-                      border: `1px solid ${isSub ? '#bbf7d0' : '#e2e8f0'}`,
-                      background: isSub ? '#f0fdf4' : '#fff',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      cursor: 'pointer'
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>
+                Check off students who have submitted their homework:
+              </p>
+              {submissionRoster.length > 0 && (
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: '11px', padding: '4px 8px' }}
+                    onClick={() => {
+                      const next = {};
+                      submissionRoster.forEach((st) => { next[st.student_id] = 'SUBMITTED'; });
+                      setStudentStatuses(next);
                     }}
                   >
-                    <div>
-                      <span style={{ fontWeight: 700, fontSize: '13px' }}>{st.name}</span>
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '6px' }}>Roll #{st.roll_no || '-'}</span>
-                    </div>
+                    Mark All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: '11px', padding: '4px 8px' }}
+                    onClick={() => {
+                      const next = {};
+                      submissionRoster.forEach((st) => { next[st.student_id] = 'NOT_SUBMITTED'; });
+                      setStudentStatuses(next);
+                    }}
+                  >
+                    Clear All
+                  </button>
+                </div>
+              )}
+            </div>
 
-                    <span className={isSub ? 'pill pill-success' : 'pill'} style={{ fontSize: '11px' }}>
-                      {isSub ? '✓ Submitted' : 'Pending'}
-                    </span>
-                  </div>
-                );
-              })}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {loadingSubmissions ? (
+                <div style={{ padding: '20px', textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  Loading student checklist...
+                </div>
+              ) : submissionRoster.length === 0 ? (
+                <div style={{ padding: '20px', textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
+                  No active students found in Class {grade}-{section}.
+                </div>
+              ) : (
+                submissionRoster.map((st) => {
+                  const currentStatus = studentStatuses[st.student_id] || 'NOT_SUBMITTED';
+                  const isApproved = currentStatus === 'APPROVED' || st.is_approved;
+                  const isSub = ['SUBMITTED', 'LATE', 'GRADED', 'APPROVED'].includes(currentStatus);
+                  return (
+                    <div
+                      key={st.student_id}
+                      onClick={() => setStudentStatuses((prev) => ({
+                        ...prev,
+                        [st.student_id]: isSub ? 'NOT_SUBMITTED' : 'SUBMITTED'
+                      }))}
+                      style={{
+                        padding: '10px 14px',
+                        borderRadius: '8px',
+                        border: `1px solid ${isSub ? '#bbf7d0' : '#e2e8f0'}`,
+                        background: isSub ? '#f0fdf4' : '#fff',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '10px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <input
+                          type="checkbox"
+                          checked={isSub}
+                          onChange={() => {}}
+                          style={{ width: '16px', height: '16px', accentColor: '#16a34a', cursor: 'pointer' }}
+                        />
+                        <div>
+                          <span style={{ fontWeight: 700, fontSize: '13px' }}>{st.student_name}</span>
+                          <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '6px' }}>Roll #{st.roll_no || '-'}</span>
+                          {st.submission_file_url && (
+                            <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <a
+                                href={st.submission_file_url.startsWith('http') ? st.submission_file_url : `http://localhost:8000${st.submission_file_url}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                                style={{ fontSize: '11px', color: '#2563eb', fontWeight: 600, textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                              >
+                                <Paperclip size={11} /> {st.submission_file_name || 'View Student File'}
+                              </a>
+                              {!isApproved && (
+                                <button
+                                  type="button"
+                                  disabled={approvingId === st.student_id}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleApproveSubmission(st);
+                                  }}
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    padding: '2px 8px',
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    background: '#16a34a',
+                                    color: '#fff',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  {approvingId === st.student_id ? 'Approving...' : 'Approve'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <span className={isSub ? 'pill pill-success' : 'pill'} style={{ fontSize: '11px', flexShrink: 0 }}>
+                        {isApproved ? '🎉 Approved' : (currentStatus === 'LATE' ? '✓ Late' : (isSub ? '✓ Submitted' : 'Pending'))}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: '10px', marginTop: '12px' }}>
@@ -502,6 +656,19 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
                   style={{ width: '100%', marginTop: '4px' }}
                   required
                 />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '12px', fontWeight: 600 }}>Submission Mode</label>
+                <select
+                  value={hwForm.submission_mode}
+                  onChange={(e) => setHwForm({ ...hwForm, submission_mode: e.target.value })}
+                  className="input-field"
+                  style={{ width: '100%', marginTop: '4px' }}
+                >
+                  <option value="ONLINE_UPLOAD">📤 Online Upload (Student uploads PDF / Image)</option>
+                  <option value="MANUAL_IN_SCHOOL">🏫 Manual Submission (Student submits in school)</option>
+                </select>
               </div>
 
               <div>

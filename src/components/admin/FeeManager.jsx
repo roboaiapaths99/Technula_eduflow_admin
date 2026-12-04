@@ -1,10 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { api, API_BASE } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import {
   CreditCard, DollarSign, Receipt, Settings, CheckCircle2,
   AlertCircle, Search, Printer, Plus, Trash2, Edit2, ArrowUpRight, ShieldCheck, QrCode,
   Lock, Eye, EyeOff, Activity, ExternalLink, Calendar, Sparkles, Filter, Layers, Check, RefreshCw, Upload
 } from 'lucide-react';
+import UnifiedStudentActions from './UnifiedStudentActions';
+import UnifiedBulkCsvCard from './UnifiedBulkCsvCard';
+import CsvPreviewModal from './CsvPreviewModal';
 
 const STANDARD_FEE_HEADS = [
   { name: 'Tuition Fee', icon: '🏫', desc: 'Core academic instruction fee' },
@@ -54,7 +58,18 @@ export default function FeeManager({ schoolId, students = [] }) {
   const [scheduleMode, setScheduleMode] = useState('quarterly'); // 'monthly' | 'quarterly' | 'half_yearly' | 'annual' | 'custom'
   const [gradeTarget, setGradeTarget] = useState('single'); // 'single' | 'all_1_to_12' | 'primary' | 'middle' | 'secondary' | 'sr_secondary'
   const [scheduleDueDay, setScheduleDueDay] = useState(10);
-  const [academicYear, setAcademicYear] = useState('2025-26');
+  const [academicYear, setAcademicYear] = useState('');
+  const [overviewYear, setOverviewYear] = useState('');
+  const [overviewGrade, setOverviewGrade] = useState('ALL');
+  const [overviewSection, setOverviewSection] = useState('ALL');
+  const [overviewHead, setOverviewHead] = useState('ALL');
+  const [overviewStudent, setOverviewStudent] = useState('ALL');
+  const [reconcilingId, setReconcilingId] = useState(null);
+  const [showDetailedBreakdown, setShowDetailedBreakdown] = useState(false);
+  const [structCsvPreview, setStructCsvPreview] = useState(null);
+  const [posStudentSearch, setPosStudentSearch] = useState('');
+  const [posFilterGrade, setPosFilterGrade] = useState('ALL');
+  const [posFilterSection, setPosFilterSection] = useState('ALL');
   const [customFeeHead, setCustomFeeHead] = useState('');
   const [isCustomHead, setIsCustomHead] = useState(false);
   const [filterGrade, setFilterGrade] = useState('ALL');
@@ -62,12 +77,17 @@ export default function FeeManager({ schoolId, students = [] }) {
 
   const [structForm, setStructForm] = useState({
     grade: '10',
+    target_section: 'ALL',
+    fee_code: '',
     fee_head: 'Tuition Fee',
+    applicability_type: 'MANDATORY',
+    service_group_identifier: '',
     total_amount: 7500,
     installment_name: 'Quarter 1',
     due_date: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
     grace_period_days: 7,
     late_fine_per_day: 50,
+    max_fine: '',
     is_optional: false,
   });
 
@@ -92,6 +112,12 @@ export default function FeeManager({ schoolId, students = [] }) {
 
   const [uploadingReceiptTemplate, setUploadingReceiptTemplate] = useState(false);
   const [uploadingQrCode, setUploadingQrCode] = useState(false);
+  const [uploadingFeeCsv, setUploadingFeeCsv] = useState(false);
+  const [replaceExistingCsv, setReplaceExistingCsv] = useState(true);
+  const [bulkClassGrade, setBulkClassGrade] = useState('10');
+  const [bulkClassSection, setBulkClassSection] = useState('ALL');
+  const [uploadingSubmissions, setUploadingSubmissions] = useState(false);
+  const [submissionUploadResult, setSubmissionUploadResult] = useState(null);
   const [testingGateway, setTestingGateway] = useState(false);
   const [gatewayTestResult, setGatewayTestResult] = useState(null);
   const [showSecret, setShowSecret] = useState(false);
@@ -99,15 +125,34 @@ export default function FeeManager({ schoolId, students = [] }) {
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
 
-  const loadData = async () => {
+  useRealtimeRefresh(['fees'], () => {
+    if (schoolId) loadData();
+  });
+
+  const loadData = async (overrides = {}) => {
     setLoading(true);
     try {
+      const ovFilters = {
+        academic_year: overrides.overviewYear !== undefined ? overrides.overviewYear : overviewYear,
+        grade: overrides.overviewGrade !== undefined ? overrides.overviewGrade : overviewGrade,
+        section: overrides.overviewSection !== undefined ? overrides.overviewSection : overviewSection,
+        fee_head: overrides.overviewHead !== undefined ? overrides.overviewHead : overviewHead,
+        student_id: overrides.overviewStudent !== undefined ? overrides.overviewStudent : overviewStudent,
+      };
       const [ovRes, strRes, cfgRes] = await Promise.all([
-        api.getFeeOverview(schoolId).catch(() => null),
+        api.getFeeOverview(schoolId, ovFilters).catch(() => null),
         api.getFeeStructures(schoolId).catch(() => []),
         api.getFeeConfig(schoolId).catch(() => null),
       ]);
       setOverview(ovRes);
+      if (ovRes?.academic_year) {
+        if (!overviewYear && overrides.overviewYear === undefined) {
+          setOverviewYear(ovRes.academic_year);
+        }
+        if (!academicYear) {
+          setAcademicYear(ovRes.academic_year);
+        }
+      }
       setStructures(strRes || []);
       if (cfgRes) {
         setConfig(cfgRes);
@@ -122,7 +167,7 @@ export default function FeeManager({ schoolId, students = [] }) {
 
   useEffect(() => {
     if (schoolId) loadData();
-  }, [schoolId]);
+  }, [schoolId, overviewYear, overviewGrade, overviewSection, overviewHead, overviewStudent]);
 
   // Load student dues when selected in cashier desk
   useEffect(() => {
@@ -130,7 +175,7 @@ export default function FeeManager({ schoolId, students = [] }) {
       setStudentDues(null);
       return;
     }
-    api.getStudentFeeDues(selectedStudentId)
+    api.getStudentFeeDues(selectedStudentId, overviewYear || academicYear || undefined)
       .then((res) => {
         setStudentDues(res);
         if (res.breakdown && res.breakdown.length > 0) {
@@ -140,7 +185,7 @@ export default function FeeManager({ schoolId, students = [] }) {
         }
       })
       .catch((err) => console.error(err));
-  }, [selectedStudentId]);
+  }, [selectedStudentId, overviewYear, academicYear]);
 
   const handleRecordPayment = async (e) => {
     e.preventDefault();
@@ -151,11 +196,15 @@ export default function FeeManager({ schoolId, students = [] }) {
     setProcessingPayment(true);
     setError(null);
     try {
+      const dueIds = selectedStructureId === 'ALL_DUE' && studentDues?.breakdown
+        ? studentDues.breakdown.filter((b) => b.net_due > 0).map((b) => b.structure_id)
+        : null;
       const res = await api.collectFeeCounter({
         school_id: schoolId,
         student_id: selectedStudentId,
         amount: Number(collectAmount),
-        fee_structure_id: selectedStructureId,
+        fee_structure_id: selectedStructureId === 'ALL_DUE' ? null : selectedStructureId,
+        fee_structure_ids: dueIds,
         payment_mode: paymentMode,
         transaction_ref: transactionRef,
         discount_waiver: Number(discountWaiver) || 0,
@@ -179,14 +228,14 @@ export default function FeeManager({ schoolId, students = [] }) {
   };
 
   const getTargetGrades = () => {
-    if (editingStructure || gradeTarget === 'single') return [structForm.grade || (selectedGradeTab !== 'ALL' ? selectedGradeTab : '1')];
+    if (editingStructure || gradeTarget === 'single') return [structForm.grade || (filterGrade !== 'ALL' ? filterGrade : '1')];
     if (gradeTarget === 'all_1_to_12') return ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'];
     if (gradeTarget === 'pre_primary') return ['Nursery', 'LKG', 'UKG'];
     if (gradeTarget === 'primary') return ['1', '2', '3', '4', '5'];
     if (gradeTarget === 'middle') return ['6', '7', '8'];
     if (gradeTarget === 'secondary') return ['9', '10'];
     if (gradeTarget === 'sr_secondary') return ['11', '12'];
-    return [structForm.grade || (selectedGradeTab !== 'ALL' ? selectedGradeTab : '1')];
+    return [structForm.grade || (filterGrade !== 'ALL' ? filterGrade : '1')];
   };
 
   const getGeneratedPreview = () => {
@@ -256,13 +305,18 @@ export default function FeeManager({ schoolId, students = [] }) {
   const handleOpenAddStructure = () => {
     setEditingStructure(null);
     setStructForm({
-      grade: selectedGradeTab !== 'ALL' ? selectedGradeTab : '1',
+      grade: filterGrade !== 'ALL' ? filterGrade : '1',
+      target_section: 'ALL',
+      fee_code: '',
       fee_head: 'Tuition Fee',
+      applicability_type: 'MANDATORY',
+      service_group_identifier: '',
       total_amount: 7500,
       installment_name: 'Quarter 1',
       due_date: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
       grace_period_days: 7,
       late_fine_per_day: 50,
+      max_fine: '',
       is_optional: false,
     });
     setScheduleMode('quarterly');
@@ -275,7 +329,7 @@ export default function FeeManager({ schoolId, students = [] }) {
   const handleOpenEditStructure = (s) => {
     setEditingStructure(s);
     setStructForm({
-      grade: s.grade || (selectedGradeTab !== 'ALL' ? selectedGradeTab : '1'),
+      grade: s.grade || (filterGrade !== 'ALL' ? filterGrade : '1'),
       fee_head: s.fee_head || 'Tuition Fee',
       total_amount: s.total_amount || 0,
       installment_name: s.installment_name || 'Term 1',
@@ -318,16 +372,23 @@ export default function FeeManager({ schoolId, students = [] }) {
 
         for (const gr of targetGrades) {
           for (const item of preview) {
+            const appType = structForm.applicability_type || 'MANDATORY';
             batchItems.push({
               grade: String(gr),
+              target_section: structForm.target_section || 'ALL',
+              fee_code: structForm.fee_code ? `${structForm.fee_code}-${gr}` : null,
               fee_head: effectiveHead,
+              applicability_type: appType,
+              service_group_identifier: structForm.service_group_identifier || null,
+              billing_frequency: (scheduleMode || 'quarterly').toUpperCase(),
               total_amount: Number(item.total_amount),
               installment_name: item.installment_name,
               due_date: item.due_date,
               grace_period_days: Number(structForm.grace_period_days || 7),
               late_fine_per_day: Number(structForm.late_fine_per_day || 50),
-              is_optional: Boolean(structForm.is_optional),
-              academic_year: academicYear,
+              max_fine: structForm.max_fine !== '' && structForm.max_fine != null ? Number(structForm.max_fine) : null,
+              is_optional: appType !== 'MANDATORY',
+              academic_year: academicYear || overviewYear || '2026-27',
             });
           }
         }
@@ -346,6 +407,89 @@ export default function FeeManager({ schoolId, students = [] }) {
       loadData();
     } catch (err) {
       setError(err.message || 'Failed to save fee structure');
+    }
+  };
+
+  const handleDownloadFeeCsvTemplate = async () => {
+    try {
+      const blob = await api.downloadFeeStructuresCsvTemplate();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'fee_structures_template.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message || 'Failed to download CSV template');
+    }
+  };
+
+  const handleUploadFeeCsv = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingFeeCsv(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const fd = new FormData();
+      fd.append('operation', 'structures');
+      fd.append('replace_existing', String(replaceExistingCsv));
+      fd.append('file', file);
+      const res = await api.previewUnifiedFeeCsv(fd);
+      setStructCsvPreview(res);
+    } catch (err) {
+      setError(err.message || 'Failed to parse fee structure CSV / Excel');
+    } finally {
+      setUploadingFeeCsv(false);
+    }
+  };
+
+  const handleDownloadSubmissionsTemplate = async () => {
+    try {
+      const blob = await api.downloadFeeSubmissionsTemplate(bulkClassGrade, bulkClassSection);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `fee_submissions_class_${bulkClassGrade || 'template'}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err.message || 'Failed to download class fee submission sheet');
+    }
+  };
+
+  const handleUploadSubmissionsFile = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadingSubmissions(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (bulkClassGrade && bulkClassGrade !== 'ALL') fd.append('grade', bulkClassGrade);
+      if (bulkClassSection && bulkClassSection !== 'ALL') fd.append('section', bulkClassSection);
+      fd.append('default_payment_mode', paymentMode || 'CASH');
+      const res = await api.importFeeSubmissionsFile(fd);
+      setSubmissionUploadResult(res);
+      setMessage(res.message || 'Class-wise fee submissions imported and balances recalculated!');
+      if (res.errors && res.errors.length > 0) {
+        setError(`Skipped ${res.errors.length} row(s): ${res.errors[0]}`);
+      }
+      loadData();
+      if (selectedStudentId) {
+        loadStudentDues(selectedStudentId);
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to import fee submissions file');
+    } finally {
+      setUploadingSubmissions(false);
     }
   };
 
@@ -514,31 +658,217 @@ export default function FeeManager({ schoolId, students = [] }) {
       {/* ── SUB-TAB 1: FINANCIAL OVERVIEW ── */}
       {subTab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-            <div className="tech-card" style={{ padding: '20px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Fees Collected</span>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#16a34a', marginTop: '6px' }}>
-                ₹{Number(overview?.total_collected || 0).toLocaleString('en-IN')}
+          {/* Overview Filters */}
+          <div className="tech-card" style={{ padding: '14px 18px', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+              <div>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Academic Year</span>
+                <select
+                  value={overviewYear || overview?.academic_year || ''}
+                  onChange={(e) => setOverviewYear(e.target.value)}
+                  className="input-field"
+                  style={{ padding: '6px 10px', fontSize: '12.5px', fontWeight: 700 }}
+                >
+                  {(overview?.available_academic_years || [overview?.academic_year || '2026-27']).map((yr) => (
+                    <option key={yr} value={yr}>{yr}</option>
+                  ))}
+                </select>
               </div>
-              <span style={{ fontSize: '11px', color: '#16a34a' }}>Live verified payments</span>
+              <div>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Class / Grade</span>
+                <select
+                  value={overviewGrade}
+                  onChange={(e) => setOverviewGrade(e.target.value)}
+                  className="input-field"
+                  style={{ padding: '6px 10px', fontSize: '12.5px' }}
+                >
+                  <option value="ALL">All Classes</option>
+                  {(overview?.available_grades || []).map((g) => (
+                    <option key={g} value={g}>Class {g}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Section</span>
+                <select
+                  value={overviewSection}
+                  onChange={(e) => setOverviewSection(e.target.value)}
+                  className="input-field"
+                  style={{ padding: '6px 10px', fontSize: '12.5px' }}
+                >
+                  <option value="ALL">All Sections</option>
+                  {(overview?.available_sections || []).map((s) => (
+                    <option key={s} value={s}>Section {s}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Fee Head</span>
+                <select
+                  value={overviewHead}
+                  onChange={(e) => setOverviewHead(e.target.value)}
+                  className="input-field"
+                  style={{ padding: '6px 10px', fontSize: '12.5px' }}
+                >
+                  <option value="ALL">All Fee Heads</option>
+                  {(overview?.available_fee_heads || []).map((h) => (
+                    <option key={h} value={h}>{h}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Student</span>
+                <select
+                  value={overviewStudent}
+                  onChange={(e) => setOverviewStudent(e.target.value)}
+                  className="input-field"
+                  style={{ padding: '6px 10px', fontSize: '12.5px', maxWidth: '180px' }}
+                >
+                  <option value="ALL">All Students</option>
+                  {students.map((st) => (
+                    <option key={st.id} value={st.id}>{st.name} ({st.admission_no})</option>
+                  ))}
+                </select>
+              </div>
             </div>
-
-            <div className="tech-card" style={{ padding: '20px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Total Expected (Annual)</span>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: 'var(--text-primary)', marginTop: '6px' }}>
-                ₹{Number(overview?.total_expected || 0).toLocaleString('en-IN')}
-              </div>
-              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Across enrolled students</span>
-            </div>
-
-            <div className="tech-card" style={{ padding: '20px' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)' }}>Outstanding Balance Due</span>
-              <div style={{ fontSize: '28px', fontWeight: 800, color: '#dc2626', marginTop: '6px' }}>
-                ₹{Number(overview?.total_outstanding || 0).toLocaleString('en-IN')}
-              </div>
-              <span style={{ fontSize: '11px', color: '#dc2626' }}>Pending collection</span>
+            <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--primary)', background: '#eef2ff', padding: '6px 12px', borderRadius: '999px' }}>
+              Session {overview?.academic_year || overviewYear || '—'} • {overview?.student_count || 0} Students
             </div>
           </div>
+
+          {/* 3 Primary Overview Cards */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+            <div className="tech-card" style={{ padding: '20px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)' }}>Total Expected Fees</span>
+              <div style={{ fontSize: '28px', fontWeight: 800, color: 'var(--text-primary)', marginTop: '6px' }}>
+                ₹{Number(overview?.expected_base_fees ?? overview?.total_expected ?? 0).toLocaleString('en-IN')}
+              </div>
+              <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                Mandatory + assigned additional fees ({overview?.academic_year || overviewYear})
+              </span>
+            </div>
+
+            <div className="tech-card" style={{ padding: '20px' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)' }}>Total Fees Collected</span>
+              <div style={{ fontSize: '28px', fontWeight: 800, color: '#16a34a', marginTop: '6px' }}>
+                ₹{Number(overview?.total_collected ?? 0).toLocaleString('en-IN')}
+              </div>
+              <span style={{ fontSize: '11.5px', color: '#16a34a' }}>
+                Verified base fees + late fine receipts
+              </span>
+            </div>
+
+            <div className="tech-card" style={{ padding: '20px', borderColor: '#fecaca', background: '#fffbfb' }}>
+              <span style={{ fontSize: '12px', fontWeight: 700, color: '#991b1b' }}>Total Outstanding</span>
+              <div style={{ fontSize: '28px', fontWeight: 800, color: '#dc2626', marginTop: '6px' }}>
+                ₹{Number(overview?.currently_payable_amount ?? overview?.net_outstanding_payable ?? 0).toLocaleString('en-IN')}
+              </div>
+              <span style={{ fontSize: '11.5px', color: '#dc2626' }}>
+                Currently payable (base + fines){overview?.future_installments > 0 ? ` • ₹${Number(overview.future_installments).toLocaleString('en-IN')} future scheduled` : ''}
+              </span>
+            </div>
+          </div>
+
+          {/* Expandable Detailed Financial Breakdown */}
+          <div className="tech-card" style={{ padding: '14px 20px' }}>
+            <button
+              type="button"
+              onClick={() => setShowDetailedBreakdown((prev) => !prev)}
+              style={{ background: 'none', border: 'none', width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', padding: 0, fontWeight: 700, fontSize: '13.5px', color: 'var(--primary)' }}
+            >
+              <span>View Detailed Financial Breakdown</span>
+              <span>{showDetailedBreakdown ? '▲ Hide' : '▼ Show'}</span>
+            </button>
+            {showDetailedBreakdown && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '12px', marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #e2e8f0', fontSize: '12.5px' }}>
+                <div><span style={{ color: 'var(--text-muted)' }}>Expected Base Fees:</span> <strong>₹{Number(overview?.expected_base_fees ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Base Fees Collected:</span> <strong style={{ color: '#16a34a' }}>₹{Number(overview?.total_base_collected ?? overview?.base_fees_collected ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Outstanding Base Fees:</span> <strong style={{ color: '#ea580c' }}>₹{Number(overview?.outstanding_base_fees ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Accrued Late Fines:</span> <strong style={{ color: '#b91c1c' }}>₹{Number(overview?.accrued_late_fines ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Late Fines Collected:</span> <strong style={{ color: '#0f766e' }}>₹{Number(overview?.late_fines_collected ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Approved Discounts &amp; Waivers:</span> <strong style={{ color: '#7c3aed' }}>₹{Number(overview?.approved_waivers ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Future Installments:</span> <strong style={{ color: '#2563eb' }}>₹{Number(overview?.future_installments ?? 0).toLocaleString('en-IN')}</strong></div>
+                <div><span style={{ color: 'var(--text-muted)' }}>Total Outstanding Payable:</span> <strong style={{ color: '#dc2626' }}>₹{Number(overview?.net_outstanding_payable ?? 0).toLocaleString('en-IN')}</strong></div>
+              </div>
+            )}
+          </div>
+
+          {/* Pending Online / Manual UTR Verifications */}
+          {overview?.pending_verifications && overview.pending_verifications.length > 0 && (
+            <div className="tech-card" style={{ padding: '20px', borderColor: '#fde68a', background: '#fffbeb' }}>
+              <h4 style={{ fontSize: '15px', fontWeight: 800, marginBottom: '12px', color: '#92400e' }}>
+                Pending Parent Payment Verifications ({overview.pending_verifications.length})
+              </h4>
+              <div style={{ overflowX: 'auto', borderRadius: '8px', border: '1px solid #fde68a', background: '#fff' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Student</th>
+                      <th>Class</th>
+                      <th>Fee Head</th>
+                      <th>Amount</th>
+                      <th>UTR / Ref</th>
+                      <th>Submitted</th>
+                      <th style={{ textAlign: 'right' }}>Reconcile</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.pending_verifications.map((pv) => (
+                      <tr key={pv.payment_id}>
+                        <td style={{ fontWeight: 700 }}>{pv.student_name}</td>
+                        <td>{pv.grade}-{pv.section}</td>
+                        <td>{pv.fee_head}</td>
+                        <td style={{ fontWeight: 700 }}>₹{Number(pv.amount || 0).toLocaleString('en-IN')}</td>
+                        <td style={{ fontFamily: 'monospace', fontSize: '12px' }}>{pv.transaction_ref || '—'}</td>
+                        <td style={{ color: 'var(--text-muted)' }}>{pv.date}</td>
+                        <td style={{ textAlign: 'right', display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                          <button
+                            disabled={reconcilingId === pv.payment_id}
+                            onClick={async () => {
+                              setReconcilingId(pv.payment_id);
+                              try {
+                                await api.reconcileFeePayment(pv.payment_id, { action: 'APPROVE' });
+                                setMessage(`Payment reconciled and receipt issued for ${pv.student_name}.`);
+                                loadData();
+                              } catch (err) {
+                                setError(err.message);
+                              } finally {
+                                setReconcilingId(null);
+                              }
+                            }}
+                            className="btn-primary"
+                            style={{ padding: '4px 10px', fontSize: '11.5px' }}
+                          >
+                            Approve & Issue Receipt
+                          </button>
+                          <button
+                            disabled={reconcilingId === pv.payment_id}
+                            onClick={async () => {
+                              const reason = window.prompt('Rejection reason (optional):') || 'Bank reference not found';
+                              setReconcilingId(pv.payment_id);
+                              try {
+                                await api.reconcileFeePayment(pv.payment_id, { action: 'REJECT', remarks: reason });
+                                setMessage(`Pending payment rejected for ${pv.student_name}.`);
+                                loadData();
+                              } catch (err) {
+                                setError(err.message);
+                              } finally {
+                                setReconcilingId(null);
+                              }
+                            }}
+                            className="btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: '11.5px', color: '#dc2626' }}
+                          >
+                            Reject
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* Recent Counter Receipts */}
           <div className="tech-card" style={{ padding: '24px' }}>
@@ -608,21 +938,88 @@ export default function FeeManager({ schoolId, students = [] }) {
 
             <form onSubmit={handleRecordPayment} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div>
-                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Select Student</label>
-                <select
-                  value={selectedStudentId}
-                  onChange={(e) => setSelectedStudentId(e.target.value)}
-                  className="input-field"
-                  style={{ width: '100%', marginTop: '4px' }}
-                  required
-                >
-                  <option value="">-- Search & Select Student --</option>
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.admission_no}) • Grade {s.grade}-{s.section}
-                    </option>
-                  ))}
-                </select>
+                <label style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)' }}>Find &amp; Select Student</label>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr 0.8fr', gap: '8px', marginTop: '4px', marginBottom: '8px' }}>
+                  <div style={{ position: 'relative' }}>
+                    <Search size={14} style={{ position: 'absolute', left: '10px', top: '11px', color: '#94a3b8' }} />
+                    <input
+                      type="text"
+                      placeholder="Search name, roll no, or adm no..."
+                      value={posStudentSearch}
+                      onChange={(e) => setPosStudentSearch(e.target.value)}
+                      className="input-field"
+                      style={{ width: '100%', paddingLeft: '30px', fontSize: '12.5px' }}
+                    />
+                  </div>
+                  <select
+                    value={posFilterGrade}
+                    onChange={(e) => setPosFilterGrade(e.target.value)}
+                    className="input-field"
+                    style={{ fontSize: '12.5px' }}
+                  >
+                    <option value="ALL">All Classes</option>
+                    {[...new Set(students.map((st) => st.grade).filter(Boolean))].sort().map((g) => (
+                      <option key={g} value={g}>Class {g}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={posFilterSection}
+                    onChange={(e) => setPosFilterSection(e.target.value)}
+                    className="input-field"
+                    style={{ fontSize: '12.5px' }}
+                  >
+                    <option value="ALL">All Sections</option>
+                    {[...new Set(students.map((st) => st.section).filter(Boolean))].sort().map((sec) => (
+                      <option key={sec} value={sec}>Sec {sec}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {(() => {
+                  const q = posStudentSearch.trim().toLowerCase();
+                  const filteredPosStudents = students.filter((s) => {
+                    if (posFilterGrade !== 'ALL' && (s.grade || '').toUpperCase() !== posFilterGrade.toUpperCase()) return false;
+                    if (posFilterSection !== 'ALL' && (s.section || '').toUpperCase() !== posFilterSection.toUpperCase()) return false;
+                    if (!q) return true;
+                    const nameMatch = (s.name || '').toLowerCase().includes(q);
+                    const admMatch = (s.admission_no || '').toLowerCase().includes(q);
+                    const rollMatch = String(s.roll_no ?? s.roll_number ?? '').toLowerCase().includes(q);
+                    return nameMatch || admMatch || rollMatch;
+                  });
+                  return (
+                    <>
+                      <select
+                        value={selectedStudentId}
+                        onChange={(e) => setSelectedStudentId(e.target.value)}
+                        className="input-field"
+                        style={{ width: '100%' }}
+                        required
+                      >
+                        <option value="">-- Select Student ({filteredPosStudents.length} matching) --</option>
+                        {filteredPosStudents.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name} (Adm: {s.admission_no}{s.roll_no != null && s.roll_no !== '' ? `, Roll: ${s.roll_no}` : ''}) • Class {s.grade}-{s.section}
+                          </option>
+                        ))}
+                      </select>
+                      {q && filteredPosStudents.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                          {filteredPosStudents.slice(0, 6).map((s) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setSelectedStudentId(s.id)}
+                              className={selectedStudentId === s.id ? 'btn-primary' : 'btn-secondary'}
+                              style={{ padding: '4px 10px', fontSize: '11.5px' }}
+                            >
+                              {s.name} ({s.admission_no}{s.roll_no ? ` • #${s.roll_no}` : ''})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
 
               {studentDues && (
@@ -633,12 +1030,21 @@ export default function FeeManager({ schoolId, students = [] }) {
                       value={selectedStructureId}
                       onChange={(e) => {
                         setSelectedStructureId(e.target.value);
+                        if (e.target.value === 'ALL_DUE') {
+                          setCollectAmount(studentDues.summary?.total_balance_outstanding || 0);
+                          return;
+                        }
                         const match = studentDues.breakdown.find((b) => b.structure_id === e.target.value);
                         if (match) setCollectAmount(match.net_due > 0 ? match.net_due : match.base_amount);
                       }}
                       className="input-field"
                       style={{ width: '100%', marginTop: '4px' }}
                     >
+                      {studentDues.summary?.total_balance_outstanding > 0 && (
+                        <option value="ALL_DUE">
+                          ★ All Due Installments Consolidated — ₹{Number(studentDues.summary.total_balance_outstanding).toLocaleString('en-IN')}
+                        </option>
+                      )}
                       {studentDues.breakdown.map((b) => (
                         <option key={b.structure_id} value={b.structure_id}>
                           {b.fee_head} ({b.installment_name}) — Due: ₹{b.net_due} {b.late_fine > 0 ? `(Includes ₹${b.late_fine} late fine)` : ''} [{b.status}]
@@ -740,17 +1146,45 @@ export default function FeeManager({ schoolId, students = [] }) {
             {studentDues ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 <div style={{ padding: '12px', background: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontWeight: 800, fontSize: '14px' }}>{studentDues.student.name}</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ fontWeight: 800, fontSize: '14px' }}>{studentDues.student.name}</div>
+                    <span className="pill pill-primary" style={{ fontSize: '10.5px' }}>{studentDues.academic_year || overviewYear || '2026-27'}</span>
+                  </div>
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                     Adm No: {studentDues.student.admission_no} • Class {studentDues.student.grade}-{studentDues.student.section}
                   </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', fontSize: '13px' }}>
-                    <span>Total Fee: <strong>₹{studentDues.summary.total_fee_expected}</strong></span>
-                    <span style={{ color: '#16a34a' }}>Paid: <strong>₹{studentDues.summary.total_fee_paid}</strong></span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', fontSize: '12px' }}>
+                    <span>Academic Fees: <strong>₹{Number(studentDues.summary.total_assigned_academic_fees ?? studentDues.summary.total_fee_expected ?? 0).toLocaleString('en-IN')}</strong></span>
+                    <span>Additional Fees: <strong>₹{Number(studentDues.summary.additional_optional_fees ?? 0).toLocaleString('en-IN')}</strong></span>
                   </div>
-                  <div style={{ marginTop: '6px', fontSize: '14px', fontWeight: 800, color: studentDues.summary.total_balance_outstanding > 0 ? '#dc2626' : '#16a34a' }}>
-                    Net Outstanding: ₹{studentDues.summary.total_balance_outstanding}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', fontSize: '12px' }}>
+                    <span>Total Assigned: <strong>₹{Number(studentDues.summary.total_fee_expected || 0).toLocaleString('en-IN')}</strong></span>
+                    <span style={{ color: '#16a34a' }}>Paid: <strong>₹{Number(studentDues.summary.total_fee_paid || 0).toLocaleString('en-IN')}</strong></span>
                   </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', fontSize: '12px', color: 'var(--text-secondary)' }}>
+                    <span>Remaining Base: <strong>₹{Number(studentDues.summary.remaining_base_fees ?? 0).toLocaleString('en-IN')}</strong></span>
+                    <span style={{ color: '#7c3aed' }}>Discounts: <strong>₹{Number(studentDues.summary.approved_concessions ?? 0).toLocaleString('en-IN')}</strong></span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', fontSize: '12px' }}>
+                    <span style={{ color: '#b91c1c' }}>Late Fines: <strong>₹{Number(studentDues.summary.accrued_fines ?? 0).toLocaleString('en-IN')}</strong></span>
+                    <span style={{ fontWeight: 800, color: (studentDues.summary.currently_payable_amount ?? studentDues.summary.total_balance_outstanding) > 0 ? '#dc2626' : '#16a34a' }}>
+                      Currently Payable: ₹{Number(studentDues.summary.currently_payable_amount ?? studentDues.summary.total_balance_outstanding ?? 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
+
+                  <UnifiedStudentActions
+                    studentId={selectedStudentId}
+                    studentDues={studentDues}
+                    structures={structures}
+                    academicYear={overviewYear || academicYear}
+                    onSuccess={async (msg) => {
+                      setMessage(msg);
+                      const refreshed = await api.getStudentFeeDues(selectedStudentId, overviewYear || academicYear || undefined);
+                      setStudentDues(refreshed);
+                      loadData();
+                    }}
+                    onError={(errMsg) => setError(errMsg)}
+                  />
                 </div>
 
                 <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)' }}>Itemized Installment Breakdown:</div>
@@ -758,18 +1192,68 @@ export default function FeeManager({ schoolId, students = [] }) {
                   <div key={item.structure_id} style={{ padding: '10px', background: '#fff', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700 }}>
                       <span>{item.fee_head} ({item.installment_name})</span>
-                      <span style={{ color: item.status === 'PAID' ? '#16a34a' : (item.status === 'OVERDUE' ? '#dc2626' : '#f59e0b') }}>
+                      <span style={{ color: item.status === 'PAID' || item.status === 'WAIVED' ? '#16a34a' : (item.status === 'OVERDUE' ? '#dc2626' : '#f59e0b') }}>
                         {item.status}
                       </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', color: 'var(--text-muted)' }}>
                       <span>Base: ₹{item.base_amount}</span>
                       <span>Paid: ₹{item.amount_paid}</span>
-                      <span>Due: ₹{item.net_due}</span>
+                      <span>Rem. Base: ₹{item.base_balance}</span>
+                      <span>Payable: ₹{item.net_due}</span>
                     </div>
+                    {item.assignment_id && (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '4px' }}>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const endDt = window.prompt(`Discontinue ${item.fee_head} effective date (YYYY-MM-DD):`, new Date().toISOString().split('T')[0]);
+                            if (!endDt) return;
+                            try {
+                              await api.discontinueFeeAssignment(item.assignment_id, { effective_end_date: endDt });
+                              setMessage(`Discontinued ${item.fee_head}; historical dues preserved.`);
+                              const refreshed = await api.getStudentFeeDues(selectedStudentId, overviewYear || academicYear || undefined);
+                              setStudentDues(refreshed);
+                              loadData();
+                            } catch (err) {
+                              setError(err.message);
+                            }
+                          }}
+                          style={{ background: 'none', border: '1px solid #cbd5e1', borderRadius: '4px', padding: '2px 6px', fontSize: '10.5px', color: '#475569', cursor: 'pointer' }}
+                        >
+                          Discontinue Service
+                        </button>
+                      </div>
+                    )}
                     {item.late_fine > 0 && (
-                      <div style={{ fontSize: '11px', color: '#dc2626', marginTop: '2px' }}>
-                        Includes ₹{item.late_fine} late penalty
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#dc2626', marginTop: '4px' }}>
+                        <span>Includes ₹{item.late_fine} late penalty</span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const amtStr = window.prompt(`Waive late fine for ${item.fee_head} (${item.installment_name}) (max ₹${item.late_fine}):`, String(item.late_fine));
+                            if (!amtStr) return;
+                            const reason = window.prompt('Reason for fine waiver:');
+                            if (!reason) return;
+                            try {
+                              await api.waiveFeeFine({
+                                student_id: selectedStudentId,
+                                structure_id: item.structure_id,
+                                waiver_amount: Number(amtStr),
+                                reason,
+                              });
+                              setMessage(`Late fine waiver of ₹${amtStr} recorded.`);
+                              const refreshed = await api.getStudentFeeDues(selectedStudentId, overviewYear || academicYear || undefined);
+                              setStudentDues(refreshed);
+                              loadData();
+                            } catch (err) {
+                              setError(err.message);
+                            }
+                          }}
+                          style={{ background: 'none', border: '1px solid #fecaca', borderRadius: '4px', padding: '2px 6px', fontSize: '10.5px', color: '#b91c1c', cursor: 'pointer', fontWeight: 700 }}
+                        >
+                          Waive Fine
+                        </button>
                       </div>
                     )}
                   </div>
@@ -782,6 +1266,23 @@ export default function FeeManager({ schoolId, students = [] }) {
             )}
           </div>
         </div>
+      )}
+
+      {/* ── UNIFIED BULK CLASS-WISE FEE MANAGEMENT (CSV / EXCEL) ── */}
+      {subTab === 'collect' && (
+        <UnifiedBulkCsvCard
+          gradeOptions={GRADE_OPTIONS}
+          academicYear={overviewYear || academicYear}
+          onCompleted={async () => {
+            if (selectedStudentId) {
+              const refreshed = await api.getStudentFeeDues(selectedStudentId, overviewYear || academicYear || undefined);
+              setStudentDues(refreshed);
+            }
+            loadData();
+          }}
+          onMessage={(msg) => setMessage(msg)}
+          onError={(errMsg) => setError(errMsg)}
+        />
       )}
 
       {/* ── SUB-TAB 3: FEE STRUCTURES & SCHEDULE WIZARD ── */}
@@ -801,19 +1302,52 @@ export default function FeeManager({ schoolId, students = [] }) {
                 Configure multi-component fee heads (Tuition, Computer Lab, Science Lab, Transport) with automated Monthly (12M) or Quarterly (4Q) billing.
               </p>
             </div>
-            <button
-              onClick={() => {
-                if (showAddStructure) {
-                  setShowAddStructure(false);
-                } else {
-                  handleOpenAddStructure();
-                }
-              }}
-              className="btn-primary"
-              style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 18px', fontWeight: 700 }}
-            >
-              {showAddStructure ? 'Close Setup' : <><Plus size={16} /> Create Fee Schedule</>}
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px 10px', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0' }} title="Update matching existing grade + fee head + installment rows instead of creating duplicates">
+                <input
+                  type="checkbox"
+                  checked={replaceExistingCsv}
+                  onChange={(e) => setReplaceExistingCsv(e.target.checked)}
+                />
+                <span>Update existing on CSV</span>
+              </label>
+              <button
+                type="button"
+                onClick={handleDownloadFeeCsvTemplate}
+                className="btn-secondary"
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '9px 14px', fontWeight: 600, fontSize: '12.5px' }}
+              >
+                CSV Template
+              </button>
+              <label
+                className="btn-secondary"
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '9px 14px', fontWeight: 700, fontSize: '12.5px', cursor: uploadingFeeCsv ? 'wait' : 'pointer', margin: 0 }}
+              >
+                <Upload size={15} />
+                {uploadingFeeCsv ? 'Uploading...' : 'Upload CSV / Excel'}
+                <input
+                  type="file"
+                  accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                  onChange={handleUploadFeeCsv}
+                  disabled={uploadingFeeCsv}
+                  style={{ display: 'none' }}
+                />
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  if (showAddStructure) {
+                    setShowAddStructure(false);
+                  } else {
+                    handleOpenAddStructure();
+                  }
+                }}
+                className="btn-primary"
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 18px', fontWeight: 700 }}
+              >
+                {showAddStructure ? 'Close Setup' : <><Plus size={16} /> Create Fee Schedule</>}
+              </button>
+            </div>
           </div>
 
           {/* ── EXPANDABLE FEE SETUP & AUTOMATION WIZARD ── */}
@@ -944,6 +1478,45 @@ export default function FeeManager({ schoolId, students = [] }) {
 
                 {/* STEP 3: Class Applicability & Amount Configuration */}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', marginBottom: '18px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      Applicable To (Fee Policy)
+                    </label>
+                    <select
+                      value={structForm.applicability_type === 'MANDATORY' ? 'MANDATORY' : 'OPTIONAL_SERVICE'}
+                      onChange={(e) => setStructForm({ ...structForm, applicability_type: e.target.value, is_optional: e.target.value !== 'MANDATORY' })}
+                      className="form-input"
+                    >
+                      <option value="MANDATORY">All students of selected classes (Mandatory)</option>
+                      <option value="OPTIONAL_SERVICE">Selected students only (Optional transport, club, activity or individual)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                      Unique Fee Code (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. TUI-6 or TRN-R1"
+                      value={structForm.fee_code || ''}
+                      onChange={(e) => setStructForm({ ...structForm, fee_code: e.target.value })}
+                      className="form-input"
+                    />
+                  </div>
+                  {structForm.applicability_type && structForm.applicability_type !== 'MANDATORY' && (
+                    <div>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                        Service / Group Identifier
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Route-1, Robotics Club"
+                        value={structForm.service_group_identifier || ''}
+                        onChange={(e) => setStructForm({ ...structForm, service_group_identifier: e.target.value })}
+                        className="form-input"
+                      />
+                    </div>
+                  )}
                   {!editingStructure && (
                     <div>
                       <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
@@ -1289,6 +1862,19 @@ export default function FeeManager({ schoolId, students = [] }) {
             </table>
           </div>
         </div>
+      )}
+
+      {structCsvPreview && (
+        <CsvPreviewModal
+          previewData={structCsvPreview}
+          replaceExisting={replaceExistingCsv}
+          onClose={() => setStructCsvPreview(null)}
+          onCommitted={(res) => {
+            setStructCsvPreview(null);
+            setMessage(res.message || 'Fee structures imported.');
+            loadData();
+          }}
+        />
       )}
 
       {/* ── SUB-TAB 4: GATEWAY CONFIG ── */}

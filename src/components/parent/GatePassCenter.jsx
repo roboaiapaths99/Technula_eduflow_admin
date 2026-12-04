@@ -5,6 +5,12 @@ import {
   X, User, ArrowUpRight, ArrowDownLeft, Printer, Download, RefreshCw
 } from 'lucide-react';
 
+const toLocalDatetimeInputValue = (dateObj) => {
+  const d = new Date(dateObj);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
 export default function GatePassCenter({ user, studentId, studentInfo }) {
   const [passes, setPasses] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -21,7 +27,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
     accompanied_by_relation: 'Mother',
     visitor_photo_url: '',
     reason: '',
-    expected_out_time: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
+    expected_out_time: toLocalDatetimeInputValue(Date.now() + 30 * 60000),
     expected_return_time: '',
   });
 
@@ -62,13 +68,31 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!studentId) return;
-    setSubmitting(true);
     setError(null);
+
+    const outDate = new Date(form.expected_out_time);
+    if (isNaN(outDate.getTime())) {
+      setError('Please enter a valid expected exit time.');
+      return;
+    }
+    if (outDate.getTime() < Date.now() - 60000) {
+      setError('Expected exit time cannot be before the current time.');
+      return;
+    }
+    if (form.expected_return_time) {
+      const retDate = new Date(form.expected_return_time);
+      if (!isNaN(retDate.getTime()) && retDate.getTime() <= outDate.getTime()) {
+        setError('Expected return time must be after expected exit time.');
+        return;
+      }
+    }
+
+    setSubmitting(true);
     try {
       const payload = {
         student_id: studentId,
         ...form,
-        expected_out_time: new Date(form.expected_out_time).toISOString(),
+        expected_out_time: outDate.toISOString(),
         expected_return_time: form.expected_return_time ? new Date(form.expected_return_time).toISOString() : undefined,
       };
       const res = await api.requestGatePass(payload);
@@ -80,7 +104,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
         accompanied_by_relation: 'Mother',
         visitor_photo_url: '',
         reason: '',
-        expected_out_time: new Date(Date.now() + 30 * 60000).toISOString().slice(0, 16),
+        expected_out_time: toLocalDatetimeInputValue(Date.now() + 30 * 60000),
         expected_return_time: '',
       });
       loadPasses();
@@ -475,6 +499,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
                   <input
                     type="datetime-local"
                     required
+                    min={toLocalDatetimeInputValue(Date.now())}
                     value={form.expected_out_time}
                     onChange={(e) => setForm({ ...form, expected_out_time: e.target.value })}
                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}
@@ -485,6 +510,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
                   <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Expected Return (Optional)</label>
                   <input
                     type="datetime-local"
+                    min={form.expected_out_time || toLocalDatetimeInputValue(Date.now())}
                     value={form.expected_return_time}
                     onChange={(e) => setForm({ ...form, expected_return_time: e.target.value })}
                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}

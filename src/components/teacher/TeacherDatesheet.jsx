@@ -8,6 +8,9 @@ import {
 export default function TeacherDatesheet({ user, grade, section }) {
   const [datesheets, setDatesheets] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [viewMode, setViewMode] = useState('subject'); // 'subject' | 'class'
+  const [classFilter, setClassFilter] = useState('ALL');
+  const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
@@ -34,11 +37,7 @@ export default function TeacherDatesheet({ user, grade, section }) {
     setLoading(true);
     try {
       const data = await api.getAdminDatesheets();
-      // Filter for current teacher's grade
-      const filtered = (data || []).filter(
-        d => (d.grade === grade || d.grade === 'ALL') && (d.section === section || d.section === 'ALL')
-      );
-      setDatesheets(filtered);
+      setDatesheets(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message || 'Failed to load datesheets');
     } finally {
@@ -191,30 +190,104 @@ export default function TeacherDatesheet({ user, grade, section }) {
         </div>
       )}
 
+      {/* Filter & View Mode Bar (Subject-wise vs Class-wise) */}
+      {!loading && datesheets.length > 0 && (() => {
+        const allClasses = Array.from(new Set(
+          datesheets.flatMap(ds => (ds.raw_papers || []).map(p => p.class_label).concat(ds.applicable_class_sections || []))
+        )).sort();
+        const allSubjects = Array.from(new Set(
+          datesheets.flatMap(ds => (ds.entries || []).map(e => e.subject_name).filter(Boolean))
+        )).sort();
+        return (
+          <div className="tech-card" style={{ padding: '14px 18px', display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', background: '#f1f5f9', borderRadius: '8px', padding: '3px' }}>
+              <button
+                type="button"
+                onClick={() => setViewMode('subject')}
+                style={{
+                  padding: '6px 12px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '12.5px', fontWeight: 700,
+                  background: viewMode === 'subject' ? '#4f46e5' : 'transparent',
+                  color: viewMode === 'subject' ? '#fff' : '#475569',
+                }}
+              >
+                Subject-wise View
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('class')}
+                style={{
+                  padding: '6px 12px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '12.5px', fontWeight: 700,
+                  background: viewMode === 'class' ? '#4f46e5' : 'transparent',
+                  color: viewMode === 'class' ? '#fff' : '#475569',
+                }}
+              >
+                Class-wise View
+              </button>
+            </div>
+
+            <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} className="form-input" style={{ width: '160px', fontSize: '12.5px', height: '34px' }}>
+              <option value="ALL">All Classes</option>
+              {allClasses.map(c => <option key={c} value={c}>Class {c}</option>)}
+            </select>
+
+            <select value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="form-input" style={{ width: '180px', fontSize: '12.5px', height: '34px' }}>
+              <option value="ALL">All Subjects</option>
+              {allSubjects.map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+        );
+      })()}
+
       {/* Datesheets List */}
       {loading ? (
         <div style={{ padding: '30px', textAlign: 'center', color: '#64748b' }}>Loading datesheets...</div>
       ) : datesheets.length === 0 ? (
         <div className="tech-card" style={{ padding: '40px', textAlign: 'center', color: '#94a3b8' }}>
           <CalendarDays size={40} style={{ margin: '0 auto 12px auto', opacity: 0.5 }} />
-          <h4 style={{ margin: '0 0 4px 0', fontSize: '16px', color: 'var(--text-primary)' }}>No Datesheets Created for Class {grade}-{section}</h4>
-          <p style={{ margin: 0, fontSize: '13px' }}>Click "Create Class Datesheet" to build an exam timetable or upload a PDF schedule.</p>
+          <h4 style={{ margin: '0 0 4px 0', fontSize: '16px', color: 'var(--text-primary)' }}>No Published Datesheets Found</h4>
+          <p style={{ margin: 0, fontSize: '13px' }}>Datesheets published by the school admin for your classes or subjects will appear here.</p>
         </div>
       ) : (
-        datesheets.map((ds) => (
+        datesheets.map((ds) => {
+          const rawPapers = (ds.raw_papers || []).filter((p) => {
+            if (classFilter !== 'ALL' && p.class_label !== classFilter) return false;
+            if (subjectFilter !== 'ALL' && p.subject_name !== subjectFilter) return false;
+            return true;
+          });
+          const groupedEntries = (ds.entries || []).filter((e) => {
+            if (subjectFilter !== 'ALL' && e.subject_name !== subjectFilter) return false;
+            if (classFilter !== 'ALL' && Array.isArray(e.applicable_classes) && e.applicable_classes.length > 0) {
+              return e.applicable_classes.includes(classFilter);
+            }
+            return true;
+          });
+
+          // Class-wise grouping from rawPapers
+          const byClass = {};
+          rawPapers.forEach((p) => {
+            if (!byClass[p.class_label]) byClass[p.class_label] = [];
+            byClass[p.class_label].push(p);
+          });
+
+          return (
           <div key={ds.id} className="tech-card" style={{ padding: '20px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <h4 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: 'var(--text-primary)' }}>
                     {ds.title}
                   </h4>
                   <span className={`pill ${ds.is_published ? 'pill-emerald' : 'pill-amber'}`} style={{ fontSize: '11px', fontWeight: 700 }}>
-                    {ds.is_published ? '● Published to Parents' : '○ Draft Mode'}
+                    {ds.is_published ? '● Published' : '○ Draft Mode'}
                   </span>
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                  Class {ds.grade}-{ds.section} • Academic Year {ds.academic_year} • {ds.entries_count} Subject Exam(s)
+                  Classes: {ds.grade} • Academic Year {ds.academic_year} • {ds.entries_count} Subject(s)
+                  {ds.published_at && (
+                    <span style={{ marginLeft: '8px', color: '#4f46e5', fontWeight: 600 }}>
+                      • Published {new Date(ds.published_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -230,28 +303,65 @@ export default function TeacherDatesheet({ user, grade, section }) {
                     <FileText size={13} /> View Attached PDF
                   </a>
                 )}
-                <button
-                  onClick={() => handleTogglePublish(ds)}
-                  className={ds.is_published ? 'btn-secondary' : 'btn-primary'}
-                  style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}
-                >
-                  <Send size={13} /> {ds.is_published ? 'Unpublish' : 'Publish to Parents'}
-                </button>
-                <button
-                  onClick={() => handleDelete(ds.id, ds.title)}
-                  style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '6px' }}
-                >
-                  <Trash2 size={16} />
-                </button>
+                {ds.can_manage && (
+                  <>
+                    <button
+                      onClick={() => handleTogglePublish(ds)}
+                      className={ds.is_published ? 'btn-secondary' : 'btn-primary'}
+                      style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                    >
+                      <Send size={13} /> {ds.is_published ? 'Unpublish' : 'Publish to Parents'}
+                    </button>
+                    <button
+                      onClick={() => handleDelete(ds.id, ds.title)}
+                      style={{ background: 'transparent', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '6px' }}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* Entries Table */}
+            {viewMode === 'class' && Object.keys(byClass).length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {Object.entries(byClass).sort().map(([clsLbl, clsPapers]) => (
+                  <div key={clsLbl} style={{ border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden' }}>
+                    <div style={{ background: '#f8fafc', padding: '8px 14px', fontWeight: 700, fontSize: '13px', color: '#1e293b', borderBottom: '1px solid #e2e8f0' }}>
+                      Class {clsLbl} ({clsPapers.length} Subject{clsPapers.length !== 1 ? 's' : ''})
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b', textAlign: 'left' }}>
+                          <th style={{ padding: '8px 12px' }}>Subject</th>
+                          <th style={{ padding: '8px 12px' }}>Date</th>
+                          <th style={{ padding: '8px 12px' }}>Timing</th>
+                          <th style={{ padding: '8px 12px' }}>Venue</th>
+                          <th style={{ padding: '8px 12px' }}>Syllabus / Remarks</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {clsPapers.map((p, idx) => (
+                          <tr key={p.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                            <td style={{ padding: '8px 12px', fontWeight: 700 }}>{p.subject_name} {p.subject_code ? `(${p.subject_code})` : ''}</td>
+                            <td style={{ padding: '8px 12px', fontWeight: 600 }}>{p.exam_date}</td>
+                            <td style={{ padding: '8px 12px', color: '#64748b' }}>{p.start_time} - {p.end_time}</td>
+                            <td style={{ padding: '8px 12px', color: '#64748b' }}>{p.venue || '-'}</td>
+                            <td style={{ padding: '8px 12px', color: '#64748b' }}>{p.syllabus_remarks || '-'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ))}
+              </div>
+            ) : (
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
                 <thead>
                   <tr style={{ borderBottom: '1.5px solid #e2e8f0', background: '#f8fafc', color: '#64748b', textAlign: 'left' }}>
                     <th style={{ padding: '8px 12px' }}>Subject</th>
+                    <th style={{ padding: '8px 12px' }}>Classes</th>
                     <th style={{ padding: '8px 12px' }}>Date</th>
                     <th style={{ padding: '8px 12px' }}>Timing</th>
                     <th style={{ padding: '8px 12px' }}>Venue</th>
@@ -259,10 +369,13 @@ export default function TeacherDatesheet({ user, grade, section }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {ds.entries.map((e, idx) => (
+                  {groupedEntries.map((e, idx) => (
                     <tr key={e.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
                       <td style={{ padding: '10px 12px', fontWeight: 700, color: 'var(--text-primary)' }}>
                         {e.subject_name} {e.subject_code ? `(${e.subject_code})` : ''}
+                      </td>
+                      <td style={{ padding: '10px 12px', color: '#4f46e5', fontWeight: 600 }}>
+                        {Array.isArray(e.applicable_classes) && e.applicable_classes.length > 0 ? e.applicable_classes.join(', ') : `${ds.grade}-${ds.section}`}
                       </td>
                       <td style={{ padding: '10px 12px', color: '#334155', fontWeight: 600 }}>
                         {e.exam_date}
@@ -282,8 +395,10 @@ export default function TeacherDatesheet({ user, grade, section }) {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
-        ))
+          );
+        })
       )}
 
       {/* ── CREATE DATESHEET MODAL ── */}

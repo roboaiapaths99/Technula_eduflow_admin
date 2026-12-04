@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api, setUser as setStoredUser } from '../../api';
+import { api, setToken, setUser as setStoredUser } from '../../api';
 import { Shield, Lock, Eye, EyeOff, CheckCircle2, AlertCircle, ArrowRight, LogOut, KeyRound } from 'lucide-react';
 
 export default function ForceResetPasswordScreen({ user, onPasswordChanged, onLogout }) {
@@ -32,6 +32,9 @@ export default function ForceResetPasswordScreen({ user, onPasswordChanged, onLo
     try {
       const res = await api.forceChangePassword(newPassword);
       setSuccess(true);
+      if (res.access_token) {
+        setToken(res.access_token);
+      }
       if (res.user) {
         setStoredUser(res.user);
         setTimeout(() => {

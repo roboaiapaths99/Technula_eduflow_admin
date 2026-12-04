@@ -30,7 +30,10 @@ export default function ExamSheetManager({ user }) {
   useEffect(() => {
     const loadStudents = async () => {
       try {
-        const res = await api.adminListStudents().catch(() => api.getStudents().catch(() => []));
+        const isAdminRole = ['admin', 'principal', 'vice_principal', 'staff', 'accountant'].includes((user?.role || '').toLowerCase());
+        const res = isAdminRole
+          ? await api.adminListStudents().catch(() => api.getStudents().catch(() => []))
+          : await api.getStudents().catch(() => []);
         const list = Array.isArray(res) ? res : (res?.items || []);
         setStudents(list);
         if (list && list.length > 0) {

@@ -15,6 +15,23 @@ export const API_BASE = (() => {
   return 'http://localhost:8087';
 })();
 
+/**
+ * Resolve stored asset URLs (/static/...) against the active backend origin.
+ */
+export function resolveAssetUrl(url) {
+  if (!url) return '';
+  const str = String(url).trim();
+  if (!str) return '';
+  if (str.startsWith('http://') || str.startsWith('https://') || str.startsWith('data:')) {
+    return str;
+  }
+  if (str.startsWith('/static/')) {
+    const originBase = API_BASE.replace(/\/api$/, '');
+    return `${originBase}${str}`;
+  }
+  return str.startsWith('/') ? `${API_BASE}${str}` : `${API_BASE}/${str}`;
+}
+
 export function getToken() {
   return localStorage.getItem('technulaeduflow_token');
 }
@@ -107,12 +124,17 @@ async function request(path, options = {}) {
   }
 
   if (res.status === 401) {
-    const hadToken = !!getToken();
-    logout();
-    if (hadToken && typeof window !== 'undefined' && window.location.pathname !== '/' && window.location.pathname !== '') {
-      window.location.href = window.location.origin;
+    const isAuthAttempt = path === '/auth/login' || path.startsWith('/auth/parent/') || path.startsWith('/auth/superadmin/');
+    if (!isAuthAttempt) {
+      const hadToken = !!getToken();
+      logout();
+      if (hadToken && typeof window !== 'undefined' && window.location.pathname !== '/' && window.location.pathname !== '') {
+        window.location.href = window.location.origin;
+      }
+      throw new Error('Your session has expired. Please sign in again.');
     }
-    throw new Error('Your session has expired. Please sign in again.');
+    const err = await res.json().catch(() => ({ detail: 'Invalid credentials. Please try again.' }));
+    throw new Error(formatUserError(err.detail || 'Invalid credentials. Please try again.'));
   }
 
   if (!res.ok) {
@@ -143,7 +165,8 @@ export const api = {
   superadminVerifyOtp: (phone, otp) => request('/auth/superadmin/verify-otp', { method: 'POST', body: JSON.stringify({ phone, otp }) }),
   getMe: () => request('/auth/me'),
   registerParent: (data) => request('/auth/register-parent', { method: 'POST', body: JSON.stringify(data) }),
-  forgotPassword: (email) => request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  forgotPassword: (email, school_id = null) => request('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email, ...(school_id ? { school_id } : {}) }) }),
+  verifyRecoveryCode: (data) => request('/auth/verify-recovery-code', { method: 'POST', body: JSON.stringify(data) }),
   resetPassword: (data) => request('/auth/reset-password', { method: 'POST', body: JSON.stringify(data) }),
   forceChangePassword: (newPassword) => request('/auth/force-change-password', { method: 'POST', body: JSON.stringify({ new_password: newPassword }) }),
   getParentChildren: (parentUserId) => request(`/parent/children/${parentUserId}`),
@@ -165,14 +188,22 @@ export const api = {
   // ── Admin Command Center & KPIs ─────────
   getAdminStats: (schoolId) => request(`/admin-stats/overview?school_id=${schoolId}`),
 
-  adminListUsers: (role, page, limit, search) => {
+  adminListUsers: (role, page, limit, search, includeInactive = false) => {
     const params = new URLSearchParams();
     if (role) params.append('role', role);
     if (page) params.append('page', page);
     if (limit) params.append('limit', limit);
     if (search) params.append('search', search);
+    if (includeInactive) params.append('include_inactive', 'true');
     return request(`/admin/users${params.toString() ? `?${params.toString()}` : ''}`);
   },
+  revokeStaffPermissions: (userId, permissionKeys = null) =>
+    request(`/admin/users/${userId}/revoke-permissions`, {
+      method: 'POST',
+      body: JSON.stringify(permissionKeys ? { permission_keys: permissionKeys } : {}),
+    }),
+  reactivateAdminUser: (userId) =>
+    request(`/admin/users/${userId}/reactivate`, { method: 'POST' }),
   adminCreateUser: (data) => request('/admin/users', { method: 'POST', body: JSON.stringify(data) }),
   adminUpdateUser: (userId, data) => request(`/admin/users/${userId}`, { method: 'PUT', body: JSON.stringify(data) }),
   updateAdminUser: (userId, data) => request(`/admin/users/${userId}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -200,17 +231,56 @@ export const api = {
   deleteAttendanceRecord: (attendanceId) =>
     request(`/attendance/${attendanceId}`, { method: 'DELETE' }),
 
-  // ── Admin Exams & Subjects CRUD ────────
+  // ── Admin Curriculum Levels, Exams & Subjects CRUD ────────
+  adminListCurriculumLevels: (includeInactive = false) =>
+    request(`/admin/curriculum-levels${includeInactive ? '?include_inactive=true' : ''}`),
+  adminCreateCurriculumLevel: (data) =>
+    request('/admin/curriculum-levels', { method: 'POST', body: JSON.stringify(data) }),
+  adminUpdateCurriculumLevel: (levelId, data) =>
+    request(`/admin/curriculum-levels/${levelId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  adminDeleteCurriculumLevel: (levelId) =>
+    request(`/admin/curriculum-levels/${levelId}`, { method: 'DELETE' }),
   adminListExams: () => request('/admin/exams'),
   adminCreateExam: (data) => request('/admin/exams', { method: 'POST', body: JSON.stringify(data) }),
-  adminListSubjects: () => request('/admin/subjects'),
+  adminListSubjects: (filters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.level_code) params.append('level_code', filters.level_code);
+    if (filters.grade) params.append('grade', filters.grade);
+    if (filters.stream) params.append('stream', filters.stream);
+    if (filters.include_inactive) params.append('include_inactive', 'true');
+    const qs = params.toString();
+    return request(`/admin/subjects${qs ? `?${qs}` : ''}`);
+  },
   adminCreateSubject: (data) => request('/admin/subjects', { method: 'POST', body: JSON.stringify(data) }),
 
-  // ── Admin Teacher Class Assignments ────
-  adminListTeacherAssignments: () => request('/admin/mappings/teacher-assignments'),
+  // ── Admin Teacher Class & Subject Assignments ────
+  adminListTeacherAssignments: (filters = {}) => {
+    const params = new URLSearchParams();
+    if (filters.academic_year) params.append('academic_year', filters.academic_year);
+    if (filters.teacher_id) params.append('teacher_id', filters.teacher_id);
+    if (filters.grade) params.append('grade', filters.grade);
+    if (filters.section) params.append('section', filters.section);
+    if (filters.include_inactive) params.append('include_inactive', 'true');
+    const qs = params.toString();
+    return request(`/admin/mappings/teacher-assignments${qs ? `?${qs}` : ''}`);
+  },
   adminAssignTeacher: (data) => request('/admin/mappings/teacher-assignments', { method: 'POST', body: JSON.stringify(data) }),
+  adminUpdateTeacherAssignment: (assignmentId, data) =>
+    request(`/admin/mappings/teacher-assignments/${assignmentId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  adminGetCurriculumStructure: (academicYear = '', subjectId = '') => {
+    const params = new URLSearchParams();
+    if (academicYear) params.append('academic_year', academicYear);
+    if (subjectId) params.append('subject_id', subjectId);
+    const qs = params.toString();
+    return request(`/admin/curriculum-structure${qs ? `?${qs}` : ''}`);
+  },
+  adminBulkAssignTeacher: (data) =>
+    request('/admin/mappings/teacher-assignments/bulk', { method: 'POST', body: JSON.stringify(data) }),
+  adminBulkDeleteTeacherAssignments: (assignmentIds) =>
+    request('/admin/mappings/teacher-assignments/bulk-delete', { method: 'POST', body: JSON.stringify({ assignment_ids: assignmentIds }) }),
 
   // ── Attendance ─────────────────────────
+  getAuthorizedAttendanceClasses: () => request('/attendance/authorized-classes'),
   getClassAttendance: (schoolId, grade, section, date) =>
     request(`/attendance/class-session?school_id=${schoolId}&grade=${grade}&section=${section}&date=${date}`),
   markBatchAttendance: (data) => request('/attendance/batch', { method: 'POST', body: JSON.stringify(data) }),
@@ -269,9 +339,22 @@ export const api = {
     `${API_BASE}/report-cards/batch/class/html?grade=${grade}&section=${section}${examId ? `&exam_id=${examId}` : ''}`,
 
   // ── Marks & Gradebook ──────────────────
+  getAuthorizedMarksScope: (academicYear = '') =>
+    request(`/marks/authorized-scope${academicYear ? `?academic_year=${encodeURIComponent(academicYear)}` : ''}`),
   getMarksMatrix: (schoolId, examId, grade = '10', section = 'A') =>
     request(`/marks/matrix?school_id=${schoolId}&exam_id=${examId}&grade=${grade}&section=${section}`),
   saveBatchMarks: (data) => request('/marks/batch', { method: 'POST', body: JSON.stringify(data) }),
+  importMarksSheet: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/marks/import`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Import failed (${res.status})`);
+    return data;
+  },
 
   // ── Teacher Feedback & AI Remarks ──────
   generateAiFeedback: (data) => request('/marks/ai-generate-feedback', { method: 'POST', body: JSON.stringify(data) }),
@@ -306,13 +389,25 @@ export const api = {
     if (section) p.append('section', section);
     return request(`/analytics/performance-tiers?${p.toString()}`);
   },
-  getToppers: (schoolId, examId, grade, limit = 5) => {
-    const p = new URLSearchParams({ school_id: schoolId, limit });
-    if (examId) p.append('exam_id', examId);
+  getToppers: (schoolId, examId, grade, limit = 5, section = '', scope = 'recent') => {
+    const p = new URLSearchParams({ school_id: schoolId, limit, scope: scope || 'recent' });
+    if (examId && scope !== 'cumulative') p.append('exam_id', examId);
     if (grade) p.append('grade', grade);
+    if (section) p.append('section', section);
     return request(`/analytics/toppers?${p.toString()}`);
   },
   getStudentTrend: (studentId) => request(`/analytics/student-trend/${studentId}`),
+  getStudentProgressAnalytics: (studentId, filters = {}) => {
+    const p = new URLSearchParams();
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    if (filters.term) p.append('term', filters.term);
+    if (filters.exam_id) p.append('exam_id', filters.exam_id);
+    if (filters.subject_id) p.append('subject_id', filters.subject_id);
+    if (filters.start_date) p.append('start_date', filters.start_date);
+    if (filters.end_date) p.append('end_date', filters.end_date);
+    const qs = p.toString();
+    return request(`/analytics/student-progress/${studentId}${qs ? `?${qs}` : ''}`);
+  },
 
   // ── Multi-Tenant Fee Management ─────────
   getFeeConfig: (schoolId) => request(`/fees/config?school_id=${schoolId}`),
@@ -324,14 +419,197 @@ export const api = {
   },
   createFeeStructure: (data) => request('/fees/structures', { method: 'POST', body: JSON.stringify(data) }),
   createFeeStructuresBatch: (data) => request('/fees/structures/batch', { method: 'POST', body: JSON.stringify(data) }),
+  importFeeStructuresCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/structures/import-csv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `CSV import failed (${res.status})`);
+    return data;
+  },
+  downloadFeeStructuresCsvTemplate: async () => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/structures/csv-template`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download CSV template');
+    return res.blob();
+  },
+  downloadFeeSubmissionsTemplate: async (grade = '', section = '') => {
+    const token = getToken();
+    const p = new URLSearchParams();
+    if (grade && grade !== 'ALL') p.append('grade', grade);
+    if (section && section !== 'ALL') p.append('section', section);
+    const res = await fetch(`${API_BASE}/fees/submissions/template?${p.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download fee submissions template');
+    return res.blob();
+  },
+  importFeeSubmissionsFile: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/submissions/import`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Fee submission import failed (${res.status})`);
+    return data;
+  },
   deleteFeeStructure: (id) => request(`/fees/structures/${id}`, { method: 'DELETE' }),
-  getStudentFeeDues: (studentId) => request(`/fees/student/${studentId}/dues`),
+  getStudentFeeDues: (studentId, academicYear) => {
+    const p = new URLSearchParams();
+    if (academicYear) p.append('academic_year', academicYear);
+    const qs = p.toString();
+    return request(`/fees/student/${studentId}/dues${qs ? `?${qs}` : ''}`);
+  },
   collectFeeCounter: (data) => request('/fees/collect', { method: 'POST', body: JSON.stringify(data) }),
+  waiveFeeFine: (data) => request('/fees/waive-fine', { method: 'POST', body: JSON.stringify(data) }),
+  reconcileFeePayment: (paymentId, data) => request(`/fees/payments/${paymentId}/reconcile`, { method: 'POST', body: JSON.stringify(data) }),
   createOnlineFeeOrder: (data) => request('/fees/orders/create', { method: 'POST', body: JSON.stringify(data) }),
   verifyOnlineFeePayment: (data) => request('/fees/orders/verify', { method: 'POST', body: JSON.stringify(data) }),
   getFeeReceipt: (receiptNo) => request(`/fees/receipts/${receiptNo}`),
   getFeeReceiptHtmlUrl: (receiptNo) => `${API_BASE}/fees/receipts/${encodeURIComponent(receiptNo)}/html`,
-  getFeeOverview: (schoolId) => request(`/fees/overview?school_id=${schoolId}`),
+  getFeeOverview: (schoolId, filters = {}) => {
+    const p = new URLSearchParams({ school_id: schoolId });
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    if (filters.grade && filters.grade !== 'ALL') p.append('grade', filters.grade);
+    if (filters.section && filters.section !== 'ALL') p.append('section', filters.section);
+    if (filters.fee_head && filters.fee_head !== 'ALL') p.append('fee_head', filters.fee_head);
+    if (filters.student_id && filters.student_id !== 'ALL') p.append('student_id', filters.student_id);
+    return request(`/fees/overview?${p.toString()}`);
+  },
+  previewFeeStructureImpact: (data) => request('/fees/structures/preview', { method: 'POST', body: JSON.stringify(data) }),
+  getFeeAssignments: (filters = {}) => {
+    const p = new URLSearchParams();
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    if (filters.grade && filters.grade !== 'ALL') p.append('grade', filters.grade);
+    if (filters.section && filters.section !== 'ALL') p.append('section', filters.section);
+    if (filters.student_id) p.append('student_id', filters.student_id);
+    if (filters.include_inactive) p.append('include_inactive', 'true');
+    return request(`/fees/assignments?${p.toString()}`);
+  },
+  createFeeAssignments: (data) => request('/fees/assignments', { method: 'POST', body: JSON.stringify(data) }),
+  discontinueFeeAssignment: (id, data = {}) => request(`/fees/assignments/${id}/discontinue`, { method: 'POST', body: JSON.stringify(data) }),
+  getFeeConcessions: (filters = {}) => {
+    const p = new URLSearchParams();
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    if (filters.student_id) p.append('student_id', filters.student_id);
+    return request(`/fees/concessions?${p.toString()}`);
+  },
+  createFeeConcession: (data) => request('/fees/concessions', { method: 'POST', body: JSON.stringify(data) }),
+  revokeFeeConcession: (id) => request(`/fees/concessions/${id}`, { method: 'DELETE' }),
+  getFeeAuditLogs: (limit = 50) => request(`/fees/audit-logs?limit=${limit}`),
+  downloadFeeAssignmentsTemplate: async (filters = {}) => {
+    const token = getToken();
+    const p = new URLSearchParams();
+    if (filters.grade && filters.grade !== 'ALL') p.append('grade', filters.grade);
+    if (filters.section && filters.section !== 'ALL') p.append('section', filters.section);
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    if (filters.fee_code) p.append('fee_code', filters.fee_code);
+    const res = await fetch(`${API_BASE}/fees/assignments/csv-template?${p.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download assignments CSV template');
+    return res.blob();
+  },
+  previewFeeAssignmentsCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/assignments/preview-csv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Assignments CSV preview failed (${res.status})`);
+    return data;
+  },
+  importFeeAssignmentsCsv: async (formData, confirmRemovals = false) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/assignments/import-csv?confirm_removals=${confirmRemovals ? 'true' : 'false'}`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Assignments CSV import failed (${res.status})`);
+    return data;
+  },
+  previewFeeStructuresCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/structures/preview-csv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Structures CSV preview failed (${res.status})`);
+    return data;
+  },
+  previewFeeSubmissionsCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/submissions/preview-csv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Submissions CSV preview failed (${res.status})`);
+    return data;
+  },
+  addOneTimeStudentCharge: (studentId, data) =>
+    request(`/fees/student/${studentId}/one-time-charge`, { method: 'POST', body: JSON.stringify(data) }),
+  downloadFeeDiscountsTemplate: async (filters = {}) => {
+    const token = getToken();
+    const p = new URLSearchParams();
+    if (filters.grade && filters.grade !== 'ALL') p.append('grade', filters.grade);
+    if (filters.section && filters.section !== 'ALL') p.append('section', filters.section);
+    if (filters.academic_year) p.append('academic_year', filters.academic_year);
+    const res = await fetch(`${API_BASE}/fees/concessions/csv-template?${p.toString()}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error('Failed to download discounts CSV template');
+    return res.blob();
+  },
+  previewFeeDiscountsCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/concessions/preview-csv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Discounts CSV preview failed (${res.status})`);
+    return data;
+  },
+  importFeeDiscountsCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/concessions/import-csv`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `Discounts CSV import failed (${res.status})`);
+    return data;
+  },
+  previewUnifiedFeeCsv: async (formData) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/fees/csv/preview`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `CSV preview failed (${res.status})`);
+    return data;
+  },
+  commitUnifiedFeeCsv: (payload) =>
+    request('/fees/csv/commit', { method: 'POST', body: JSON.stringify(payload) }),
 
   // ── Class Timetable ──────────────────────
   getClassTimetable: (schoolId, grade = '10', section = 'A') =>
@@ -339,6 +617,13 @@ export const api = {
   saveTimetableSlot: (data) => request('/timetable/slots', { method: 'POST', body: JSON.stringify(data) }),
   updateTimetableSlot: (slotId, data) => request(`/timetable/slots/${slotId}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteTimetableSlot: (slotId) => request(`/timetable/slots/${slotId}`, { method: 'DELETE' }),
+  getTimetableSubstitutions: (dateStr) => {
+    const p = new URLSearchParams();
+    if (dateStr) p.append('date', dateStr);
+    return request(`/timetable/substitutions?${p.toString()}`);
+  },
+  autoAllocateSubstitutes: (data) => request('/timetable/substitutions/auto-allocate', { method: 'POST', body: JSON.stringify(data) }),
+  deleteTimetableSubstitution: (subId) => request(`/timetable/substitutions/${subId}`, { method: 'DELETE' }),
   getTodaySchedule: (schoolId, grade = '10', section = 'A') =>
     request(`/timetable/today?school_id=${schoolId}&grade=${grade}&section=${section}`),
   getMyTeacherLectures: () => request('/timetable/my-lectures'),
@@ -357,6 +642,11 @@ export const api = {
     });
   },
   bulkApplyTimetableSlots: (data) => request('/timetable/bulk-apply-slots', { method: 'POST', body: JSON.stringify(data) }),
+  validateTimetablePreview: (data) => request('/timetable/validate', { method: 'POST', body: JSON.stringify(data) }),
+  saveTimetableDraft: (data) => request('/timetable/drafts', { method: 'POST', body: JSON.stringify(data) }),
+  publishTimetable: (data) => request('/timetable/publish', { method: 'POST', body: JSON.stringify(data) }),
+  listTimetableVersions: (grade = '10', section = 'A', academicYear = '2025-26') =>
+    request(`/timetable/versions?grade=${encodeURIComponent(grade)}&section=${encodeURIComponent(section)}&academic_year=${encodeURIComponent(academicYear)}`),
 
   // ── Bulk Faculty & Staff Ingestion ────────
   downloadFacultyCsvTemplate: () => `${API_BASE}/admin/faculty/csv-template`,
@@ -387,7 +677,29 @@ export const api = {
   getClassHomework: (schoolId, grade = '10', section = 'A') =>
     request(`/homework/class?school_id=${schoolId}&grade=${grade}&section=${section}`),
   getStudentHomework: (studentId) => request(`/homework/student/${studentId}`),
+  getHomeworkSubmissions: (hwId) => request(`/homework/${hwId}/submissions`),
   updateHomeworkSubmissions: (hwId, data) => request(`/homework/${hwId}/submissions`, { method: 'POST', body: JSON.stringify(data) }),
+  approveHomeworkSubmission: (hwId, studentId, data = {}) =>
+    request(`/homework/${hwId}/submissions/${studentId}/approve`, { method: 'POST', body: JSON.stringify(data) }),
+  submitStudentHomework: async (hwId, studentId, file, remarks = '') => {
+    const formData = new FormData();
+    formData.append('student_id', studentId);
+    formData.append('file', file);
+    if (remarks) formData.append('remarks', remarks);
+    const token = getAuthToken();
+    const res = await fetch(`${API_BASE}/homework/${hwId}/submit`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Homework upload failed' }));
+      throw new Error(err.detail || 'Homework upload failed');
+    }
+    return res.json();
+  },
 
   // ── 2-Stage Bulk Student Import ──────────
   validateBulkStudents: (data) => request('/admin/students/bulk-validate', { method: 'POST', body: JSON.stringify(data) }),
@@ -415,6 +727,13 @@ export const api = {
   // ── Timetable Edit/Delete ────────────────
   updateTimetableSlot: (slotId, data) => request(`/timetable/slots/${slotId}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteTimetableSlot: (slotId) => request(`/timetable/slots/${slotId}`, { method: 'DELETE' }),
+  getTimetableSubstitutions: (dateStr) => {
+    const p = new URLSearchParams();
+    if (dateStr) p.append('date', dateStr);
+    return request(`/timetable/substitutions?${p.toString()}`);
+  },
+  autoAllocateSubstitutes: (data) => request('/timetable/substitutions/auto-allocate', { method: 'POST', body: JSON.stringify(data) }),
+  deleteTimetableSubstitution: (subId) => request(`/timetable/substitutions/${subId}`, { method: 'DELETE' }),
 
   // ── Announcement Edit/Delete ─────────────
   updateAnnouncement: (id, data) => request(`/announcements/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -516,6 +835,45 @@ export const api = {
     request(`/analytics/attendance-summary?school_id=${schoolId}&period_days=${periodDays}${grade ? `&grade=${grade}` : ''}`),
   getProgressLetterHtmlUrl: (studentId, examId = '') =>
     `${API_BASE}/report-cards/student/${studentId}/progress-letter/html${examId ? `?exam_id=${examId}` : ''}`,
+  fetchReportCardHtml: async (studentId, examId = 'latest') => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/report-cards/student/${studentId}/exam/${examId}/html`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `Failed to load student card (${res.status})` }));
+      throw new Error(formatUserError(err.detail || 'Unable to load student card.'));
+    }
+    return res.text();
+  },
+  fetchProgressLetterHtml: async (studentId, examId = '') => {
+    const token = getToken();
+    const url = `${API_BASE}/report-cards/student/${studentId}/progress-letter/html${examId ? `?exam_id=${examId}` : ''}`;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: `Failed to load progress letter (${res.status})` }));
+      throw new Error(formatUserError(err.detail || 'Unable to generate progress letter.'));
+    }
+    return res.text();
+  },
+  generateParentSlipsHtml: async (studentIds, admissionNos = []) => {
+    const token = getToken();
+    const res = await fetch(`${API_BASE}/parent-codes/slips/html`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ student_ids: studentIds || [], admission_nos: admissionNos || [] }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Failed to generate parent linking slips.' }));
+      throw new Error(formatUserError(err.detail || 'Failed to generate parent linking slips.'));
+    }
+    return res.text();
+  },
   getDailyDigest: (studentId) =>
     request(`/parent/daily-digest/${studentId}`),
   createDiaryEntry: (data) =>
@@ -530,6 +888,15 @@ export const api = {
     request(`/diary/${entryId}`, { method: 'DELETE' }),
   getTeacherClassInsights: (schoolId, grade, section, examId = '') =>
     request(`/analytics/teacher-class-insights?school_id=${schoolId}&grade=${grade}&section=${section}${examId ? `&exam_id=${examId}` : ''}`),
+  getTeacherAiPerformance: (params = {}) => {
+    const p = new URLSearchParams();
+    if (params.examId) p.append('exam_id', params.examId);
+    if (params.grade) p.append('grade', params.grade);
+    if (params.section) p.append('section', params.section);
+    if (params.subjectId) p.append('subject_id', params.subjectId);
+    if (params.academicYear) p.append('academic_year', params.academicYear);
+    return request(`/analytics/teacher-ai-performance?${p.toString()}`);
+  },
   broadcastAnnouncementWhatsApp: (announcementId, payload = {}) =>
     request(`/announcements/${announcementId}/broadcast`, { method: 'POST', body: JSON.stringify(payload) }),
   getWeeklyExecutiveReport: (schoolId) =>
@@ -558,8 +925,11 @@ export const api = {
   getStudentParentCodes: (studentId) => request(`/parent-codes/student/${studentId}`),
   verifyParentCode: (code, parentUserId) => request('/parent-codes/verify', { method: 'POST', body: JSON.stringify({ code, parent_user_id: parentUserId }) }),
   getPendingLinkRequests: () => request('/parent-codes/requests/pending'),
+  getAllGuardianLinks: (status = '') => request(`/parent-codes/links/all${status ? `?status=${status}` : ''}`),
   approveParentLinkRequest: (requestId) => request(`/parent-codes/requests/${requestId}/approve`, { method: 'POST' }),
   rejectParentLinkRequest: (requestId, reason = '') => request(`/parent-codes/requests/${requestId}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  revokeParentLink: (linkId, reason = '') => request(`/parent-codes/links/${linkId}/revoke`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  revokeParentLinkCode: (codeId) => request(`/parent-codes/${codeId}/revoke`, { method: 'POST' }),
   searchAndLinkChild: (data) => request('/parent-codes/search-and-link', { method: 'POST', body: JSON.stringify(data) }),
   listParentCodes: (params = {}) => {
     const query = new URLSearchParams(params).toString();
@@ -638,7 +1008,14 @@ export const api = {
   updateDatesheet: (id, data) => request(`/datesheets/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   togglePublishDatesheet: (id) => request(`/datesheets/${id}/publish`, { method: 'POST' }),
   deleteDatesheet: (id) => request(`/datesheets/${id}`, { method: 'DELETE' }),
-  getAdminDatesheets: () => request('/datesheets/admin'),
+  getAdminDatesheets: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) q.append(k, v); });
+    const qs = q.toString();
+    return request(`/datesheets/admin${qs ? `?${qs}` : ''}`);
+  },
+  submitClassReadyPapers: (examId, grade, section) =>
+    request(`/exams/${examId}/submit-class-ready?grade=${encodeURIComponent(grade)}&section=${encodeURIComponent(section)}`, { method: 'POST' }),
   getParentDatesheet: (studentId) => request(`/datesheets/parent?student_id=${studentId}`),
   aiParseDatesheetDocument: async (file, grade = '10', academic_year = '2025-26', auto_create = false) => {
     const token = getToken();
@@ -660,6 +1037,84 @@ export const api = {
     }
     return res.json();
   },
+
+  // ── Phase 6: Unified Examination, Paper, Datesheet & Lifecycle APIs ──
+  listExamsV2: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) q.append(k, v); });
+    const qs = q.toString();
+    return request(`/exams${qs ? `?${qs}` : ''}`);
+  },
+  createExamV2: (data) => request('/exams', { method: 'POST', body: JSON.stringify(data) }),
+  getExamDetailV2: (examId) => request(`/exams/${examId}`),
+  updateExamV2: (examId, data) => request(`/exams/${examId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteExamV2: (examId) => request(`/exams/${examId}`, { method: 'DELETE' }),
+  listExamPapers: (examId, grade = '', section = '') => {
+    const q = new URLSearchParams();
+    if (grade) q.append('grade', grade);
+    if (section) q.append('section', section);
+    const qs = q.toString();
+    return request(`/exams/${examId}/papers${qs ? `?${qs}` : ''}`);
+  },
+  addExamPaper: (examId, data) => request(`/exams/${examId}/papers`, { method: 'POST', body: JSON.stringify(data) }),
+  updateExamPaper: (examId, paperId, data) => request(`/exams/${examId}/papers/${paperId}`, { method: 'PUT', body: JSON.stringify(data) }),
+  deleteExamPaper: (examId, paperId) => request(`/exams/${examId}/papers/${paperId}`, { method: 'DELETE' }),
+  parseExamDatesheet: async (examId, file) => {
+    const token = getToken();
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`${API_BASE}/exams/${examId}/datesheet/parse`, {
+      method: 'POST',
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: formData,
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Datesheet parse failed' }));
+      throw new Error(err.detail || 'Datesheet parse failed');
+    }
+    return res.json();
+  },
+  commitExamDatesheet: (examId, data) => request(`/exams/${examId}/datesheet/commit`, { method: 'POST', body: JSON.stringify(data) }),
+  fetchPrintableDatesheetHtml: async (examId, grade = '', section = '') => {
+    const token = getToken();
+    const q = new URLSearchParams();
+    if (grade) q.append('grade', grade);
+    if (section) q.append('section', section);
+    const qs = q.toString();
+    const res = await fetch(`${API_BASE}/exams/${examId}/datesheet/printable${qs ? `?${qs}` : ''}`, {
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+    if (!res.ok) throw new Error('Failed to load printable datesheet');
+    return res.text();
+  },
+  publishExamSchedule: (examId) => request(`/exams/${examId}/publish-schedule`, { method: 'POST' }),
+  openExamMarksEntry: (examId) => request(`/exams/${examId}/open-marks-entry`, { method: 'POST' }),
+  submitExamPaper: (examId, paperId) => request(`/exams/${examId}/papers/${paperId}/submit`, { method: 'POST' }),
+  returnExamPaper: (examId, paperId, reason) => request(`/exams/${examId}/papers/${paperId}/return`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  approveExamPaper: (examId, paperId) => request(`/exams/${examId}/papers/${paperId}/approve`, { method: 'POST' }),
+  publishExamResults: (examId, allowPartial = false, autoApprove = false) =>
+    request(`/exams/${examId}/publish-results`, { method: 'POST', body: JSON.stringify({ allow_partial: allowPartial, auto_approve: autoApprove }) }),
+  reopenExamResults: (examId, reason) =>
+    request(`/exams/${examId}/reopen-results`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  getExamResultsV2: (examId, grade = '', section = '') => {
+    const q = new URLSearchParams();
+    if (grade) q.append('grade', grade);
+    if (section) q.append('section', section);
+    const qs = q.toString();
+    return request(`/exams/${examId}/results${qs ? `?${qs}` : ''}`);
+  },
+  getAuthorizedPapers: (params = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) q.append(k, v); });
+    const qs = q.toString();
+    return request(`/marks/authorized-papers${qs ? `?${qs}` : ''}`);
+  },
+  getParentChildExams: (studentId) => request(`/exams/parent/child/${studentId}`),
+  wizardResolveCurriculum: (data) => request('/exams/wizard/resolve-curriculum', { method: 'POST', body: JSON.stringify(data) }),
+  wizardSuggestDates: (data) => request('/exams/wizard/suggest-dates', { method: 'POST', body: JSON.stringify(data) }),
+  wizardGenerateExam: (data) => request('/exams/wizard/generate', { method: 'POST', body: JSON.stringify(data) }),
+  duplicateExamV2: (examId, data) => request(`/exams/${examId}/duplicate`, { method: 'POST', body: JSON.stringify(data) }),
+  approveReadyPapers: (examId) => request(`/exams/${examId}/approve-ready`, { method: 'POST' }),
 
   // ── Almanac (#3) ───────────────────────
   createAlmanacDoc: (data) => request('/almanac/', { method: 'POST', body: JSON.stringify(data) }),
