@@ -25,6 +25,22 @@ export default function Navbar({
   const [openMenuId, setOpenMenuId] = useState(null);
   const [mobileExpandedId, setMobileExpandedId] = useState(null);
   const navRef = useRef(null);
+  const closeTimerRef = useRef(null);
+
+  const cancelCloseMenu = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const scheduleCloseMenu = (groupId) => {
+    cancelCloseMenu();
+    closeTimerRef.current = setTimeout(() => {
+      setOpenMenuId((prev) => (prev === groupId ? null : prev));
+      closeTimerRef.current = null;
+    }, 240);
+  };
 
   const roleLower = (user?.role || '').toLowerCase();
   const isSuperAdmin = roleLower === 'superadmin';
@@ -48,13 +64,14 @@ export default function Navbar({
     document.addEventListener('mousedown', handleOutsideClick);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      cancelCloseMenu();
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
 
   const navigateAdmin = (tab, subTab = null) => {
-    setActiveTab(tab);
+    setActiveTab(tab, subTab);
     if (tab === 'admin_overview' && subTab && setAdminSubTab) {
       setAdminSubTab(subTab);
     }
@@ -63,7 +80,7 @@ export default function Navbar({
   };
 
   const navigateTeacher = (tab, subTab = null, insightsMode = null) => {
-    setActiveTab(tab);
+    setActiveTab(tab, subTab);
     if (subTab && setTeacherSubTab) {
       setTeacherSubTab(subTab);
     }
@@ -159,24 +176,39 @@ export default function Navbar({
   const isTeacherPwaTab = activeTab === 'teacher_attendance' || activeTab === 'teacher_marks';
   const teacherMenus = [
     {
-      id: 'workspace',
-      label: 'My Workspace',
-      icon: Clock,
+      id: 'overview',
+      label: 'Overview',
+      icon: LayoutDashboard,
       items: [
         { id: 'schedule', label: "Today's Schedule", icon: Clock, active: isTeacherPwaTab && teacherSubTab === 'schedule', onClick: () => navigateTeacher('teacher_attendance', 'schedule') },
+        { id: 'workspace', label: 'Teacher Workspace', icon: LayoutDashboard, active: isTeacherPwaTab && teacherSubTab === 'workspace', onClick: () => navigateTeacher('teacher_attendance', 'workspace') },
+      ],
+    },
+    {
+      id: 'attendance',
+      label: 'Attendance',
+      icon: Calendar,
+      items: [
         { id: 'attendance', label: 'Daily Attendance', icon: Calendar, active: isTeacherPwaTab && teacherSubTab === 'attendance', onClick: () => navigateTeacher('teacher_attendance', 'attendance') },
         { id: 'leaves', label: 'Leave Requests', icon: FileCheck, active: isTeacherPwaTab && teacherSubTab === 'leaves', onClick: () => navigateTeacher('teacher_attendance', 'leaves') },
       ],
     },
     {
-      id: 'academics',
-      label: 'Academics',
+      id: 'classroom',
+      label: 'Classroom',
       icon: BookOpen,
       items: [
-        { id: 'marks', label: 'Gradebook & Marks', icon: BarChart3, active: isTeacherPwaTab && teacherSubTab === 'marks', onClick: () => navigateTeacher('teacher_marks', 'marks') },
         { id: 'diary', label: 'Class Diary', icon: Edit3, active: isTeacherPwaTab && teacherSubTab === 'diary', onClick: () => navigateTeacher('teacher_attendance', 'diary') },
         { id: 'homework', label: 'Homework Diary', icon: BookOpen, active: isTeacherPwaTab && teacherSubTab === 'homework', onClick: () => navigateTeacher('teacher_attendance', 'homework') },
+      ],
+    },
+    {
+      id: 'examinations',
+      label: 'Examinations',
+      icon: Award,
+      items: [
         { id: 'datesheet', label: 'Datesheet', icon: CalendarDays, active: isTeacherPwaTab && teacherSubTab === 'datesheet', onClick: () => navigateTeacher('teacher_attendance', 'datesheet') },
+        { id: 'marks', label: 'Gradebook & Marks', icon: BarChart3, active: isTeacherPwaTab && teacherSubTab === 'marks', onClick: () => navigateTeacher('teacher_marks', 'marks') },
         { id: 'results', label: 'Exam Results', icon: Award, active: isTeacherPwaTab && teacherSubTab === 'results', onClick: () => navigateTeacher('teacher_attendance', 'results') },
         { id: 'feedback', label: 'Evaluation Remarks', icon: CheckCircle2, active: isTeacherPwaTab && teacherSubTab === 'feedback', onClick: () => navigateTeacher('teacher_attendance', 'feedback') },
         { id: 'exam_sheets', label: 'Scan Sheets', icon: FileText, active: activeTab === 'exam_sheets', onClick: () => navigateTeacher('exam_sheets') },
@@ -184,11 +216,10 @@ export default function Navbar({
     },
     {
       id: 'analytics',
-      label: 'AI Analytics',
+      label: 'Analytics',
       icon: Sparkles,
       items: [
-        { id: 'insights_class', label: 'Class-wise Analytics', icon: BarChart3, active: isTeacherPwaTab && teacherSubTab === 'insights' && teacherInsightsMode === 'classwise', onClick: () => navigateTeacher('teacher_attendance', 'insights', 'classwise') },
-        { id: 'insights_subj', label: 'Subject-wise Analytics', icon: Sparkles, active: isTeacherPwaTab && teacherSubTab === 'insights' && teacherInsightsMode === 'subjectwise', onClick: () => navigateTeacher('teacher_attendance', 'insights', 'subjectwise') },
+        { id: 'insights', label: 'AI Analytics', icon: Sparkles, active: isTeacherPwaTab && teacherSubTab === 'insights', onClick: () => navigateTeacher('teacher_attendance', 'insights', 'classwise') },
         { id: 'risk_cases', label: 'Risk Cases', icon: AlertTriangle, active: activeTab === 'risk_cases', onClick: () => navigateTeacher('risk_cases') },
       ],
     },
@@ -309,10 +340,11 @@ export default function Navbar({
               key={group.id}
               style={{ position: 'relative' }}
               onMouseEnter={() => {
+                cancelCloseMenu();
                 if (!group.directAction) setOpenMenuId(group.id);
               }}
               onMouseLeave={() => {
-                if (openMenuId === group.id) setOpenMenuId(null);
+                if (openMenuId === group.id) scheduleCloseMenu(group.id);
               }}
             >
               <button
@@ -320,6 +352,7 @@ export default function Navbar({
                 aria-expanded={!group.directAction ? isOpen : undefined}
                 aria-haspopup={!group.directAction ? 'menu' : undefined}
                 onClick={() => {
+                  cancelCloseMenu();
                   if (group.directAction) {
                     group.directAction();
                   } else {
@@ -357,51 +390,62 @@ export default function Navbar({
 
               {!group.directAction && isOpen && (
                 <div
-                  role="menu"
+                  onMouseEnter={() => cancelCloseMenu()}
+                  onMouseLeave={() => scheduleCloseMenu(group.id)}
                   style={{
                     position: 'absolute',
-                    top: 'calc(100% + 4px)',
+                    top: '100%',
                     left: group.alignRight ? 'auto' : 0,
                     right: group.alignRight ? 0 : 'auto',
-                    minWidth: '225px',
-                    background: '#FFFFFF',
-                    border: '1px solid #E2E8F0',
-                    borderRadius: '12px',
-                    padding: '6px',
-                    boxShadow: '0 12px 28px rgba(15, 23, 42, 0.12)',
+                    paddingTop: '4px',
                     zIndex: 300,
                   }}
                 >
-                  {group.items.map((item) => {
-                    const ItemIcon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="menuitem"
-                        onClick={item.onClick}
-                        style={{
-                          width: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '9px',
-                          padding: '8px 11px',
-                          borderRadius: '8px',
-                          border: 'none',
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          fontSize: '12.5px',
-                          fontWeight: item.active ? 700 : 600,
-                          background: item.active ? '#EEEBFC' : 'transparent',
-                          color: item.active ? '#6550D9' : '#1E293B',
-                          transition: 'background 0.12s ease',
-                        }}
-                      >
-                        <ItemIcon size={14} color={item.active ? '#6550D9' : '#64748B'} />
-                        <span style={{ flex: 1 }}>{item.label}</span>
-                      </button>
-                    );
-                  })}
+                  <div
+                    role="menu"
+                    style={{
+                      minWidth: '225px',
+                      background: '#FFFFFF',
+                      border: '1px solid #E2E8F0',
+                      borderRadius: '12px',
+                      padding: '6px',
+                      boxShadow: '0 12px 28px rgba(15, 23, 42, 0.12)',
+                    }}
+                  >
+                    {group.items.map((item) => {
+                      const ItemIcon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            cancelCloseMenu();
+                            item.onClick();
+                          }}
+                          style={{
+                            width: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '9px',
+                            padding: '8px 11px',
+                            borderRadius: '8px',
+                            border: 'none',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            fontSize: '12.5px',
+                            fontWeight: item.active ? 700 : 600,
+                            background: item.active ? '#EEEBFC' : 'transparent',
+                            color: item.active ? '#6550D9' : '#1E293B',
+                            transition: 'background 0.12s ease',
+                          }}
+                        >
+                          <ItemIcon size={14} color={item.active ? '#6550D9' : '#64748B'} />
+                          <span style={{ flex: 1 }}>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>

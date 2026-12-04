@@ -644,53 +644,107 @@ export default function TeacherPWA({
   const absentCount = roster.filter(r => r.status === 'Absent').length;
   const lateCount = roster.filter(r => r.status === 'Late').length;
 
-  return (
-    <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '24px 16px' }}>
-      {/* Mobile-First PWA Header */}
-      <div style={{
-        background: 'linear-gradient(135deg, #0A2540 0%, #1e3a8a 100%)',
-        color: '#ffffff',
-        borderRadius: '16px',
-        padding: '24px',
-        marginBottom: '24px',
-        boxShadow: '0 10px 25px -5px rgba(10, 37, 64, 0.25)',
-      }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <span className="pill" style={{ background: 'rgba(255,255,255,0.15)', color: '#ffffff', fontSize: '11px' }}>
-                Teacher Companion PWA
-              </span>
-              <span style={{ fontSize: '12px', opacity: 0.8 }}>Class 10-A Session Lead</span>
-            </div>
-            <h2 style={{ fontSize: '24px', fontWeight: 800, letterSpacing: '-0.02em', margin: 0, color: '#ffffff' }}>
-              {user?.full_name || 'Educator'} • Workspace
-            </h2>
-            <div style={{ fontSize: '13px', opacity: 0.9, marginTop: '4px', color: '#e2e8f0' }}>
-              {user?.school_name || 'Technula EduFlow School'}
-            </div>
-          </div>
+  const sectionTitles = {
+    workspace: 'Teacher Workspace',
+    schedule: "Today's Schedule",
+    attendance: 'Daily Attendance',
+    leaves: 'Leave Requests',
+    diary: 'Class Diary',
+    homework: 'Homework Diary',
+    datesheet: 'Examination Datesheet',
+    marks: 'Gradebook & Marks',
+    results: 'Exam Results',
+    feedback: 'Evaluation Remarks',
+    insights: 'AI Analytics',
+    messages: 'Parent Messages',
+    activities: 'Activities',
+    gallery: 'School Gallery',
+    gatepass: 'Class Gate Pass',
+  };
 
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <button
-              type="button"
-              onClick={() => setShowChatDrawer(true)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '6px',
-                background: 'rgba(255,255,255,0.18)', color: '#ffffff',
-                border: '1px solid rgba(255,255,255,0.25)', fontSize: '12px',
-                padding: '6px 12px', cursor: 'pointer', borderRadius: '8px',
-                fontWeight: 600
-              }}
-            >
-              <MessageSquare size={14} /> Messages
-            </button>
-            <span className="pill" style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#6ee7b7', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
-              ● Live Sync Connected
+  return (
+    <div style={{ maxWidth: '1240px', margin: '0 auto', padding: '20px 16px' }}>
+      {/* Compact Light-Mode Contextual Header */}
+      <div className="tech-card" style={{
+        padding: '16px 20px',
+        marginBottom: '20px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '12px',
+      }}>
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '2px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 700, color: '#6550D9', background: '#EEEBFC', padding: '2px 8px', borderRadius: '6px' }}>
+              Grade {grade}-{section}
+            </span>
+            <span style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 600 }}>
+              {user?.school_name || 'Technula EduFlow'}
             </span>
           </div>
+          <h2 style={{ fontSize: '20px', fontWeight: 800, letterSpacing: '-0.02em', margin: 0, color: 'var(--text-primary)' }}>
+            {sectionTitles[activeSubTab] || 'Teacher Workspace'}
+          </h2>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setShowChatDrawer(true)}
+            className="btn-secondary"
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', padding: '6px 12px' }}
+          >
+            <MessageSquare size={14} /> Messages
+          </button>
+          <span className="pill" style={{ background: '#ecfdf5', color: '#047857', border: '1px solid #a7f3d0', fontSize: '11.5px', fontWeight: 700 }}>
+            ● Live Sync Connected
+          </span>
         </div>
       </div>
+
+      {/* ══════════════════════════════════════════
+          PWA TAB 0: TEACHER WORKSPACE OVERVIEW
+      ══════════════════════════════════════════ */}
+      {activeSubTab === 'workspace' && (
+        <div className="tech-card" style={{ padding: '24px', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800, color: 'var(--text-primary)' }}>
+                Welcome, {user?.full_name || 'Educator'}
+              </h3>
+              <p style={{ margin: '4px 0 0', fontSize: '13px', color: 'var(--text-secondary)' }}>
+                Active Class Context: Grade {grade}-{section} • {authorizedAttendanceClasses.length} Class Teacher Assignment(s)
+              </p>
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '12px' }}>
+            {[
+              { id: 'schedule', title: "Today's Schedule", desc: 'View daily periods & class timetable' },
+              { id: 'attendance', title: 'Daily Attendance', desc: 'Mark present, absent & late status' },
+              { id: 'marks', title: 'Gradebook & Marks', desc: 'Enter & review subject exam scores' },
+              { id: 'insights', title: 'AI Analytics', desc: 'Class & subject performance insights' },
+            ].map((card) => (
+              <button
+                key={card.id}
+                type="button"
+                onClick={() => setActiveSubTab(card.id)}
+                className="tech-card"
+                style={{
+                  padding: '16px',
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  border: '1px solid var(--border-color)',
+                  background: '#F8FAFC',
+                }}
+              >
+                <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '4px' }}>{card.title}</div>
+                <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{card.desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════
           PWA TAB 1: ATTENDANCE

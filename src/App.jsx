@@ -78,11 +78,13 @@ export default function App() {
     } catch (e) {}
   };
 
-  const setActiveTab = (tab) => {
+  const setActiveTab = (tab, subOverride = null) => {
     setActiveTabRaw(tab);
     try {
       localStorage.setItem('eduflow_active_tab', tab);
-      const sub = tab === 'admin_overview' ? adminSubTab : ((tab === 'teacher_attendance' || tab === 'teacher_marks') ? teacherSubTab : '');
+      const sub = subOverride !== null
+        ? subOverride
+        : (tab === 'admin_overview' ? adminSubTab : ((tab === 'teacher_attendance' || tab === 'teacher_marks') ? teacherSubTab : ''));
       syncHash(tab, sub);
     } catch (e) {}
   };
@@ -145,15 +147,26 @@ export default function App() {
     const defaultTab = getDefaultTabForRole(role);
     const validTabs = getValidTabsForRole(role);
 
-    const hash = (window.location.hash || '').replace('#', '').trim();
+    const rawHash = (window.location.hash || '').replace('#', '').trim();
+    const hashParts = rawHash ? rawHash.split(':') : [];
+    const hashTab = hashParts[0] || '';
+    const hashSub = hashParts[1] || '';
     const saved = localStorage.getItem('eduflow_active_tab');
-    const candidate = hash || saved || activeTab;
+    const candidate = hashTab || saved || activeTab;
 
     if (candidate && validTabs.includes(candidate)) {
       setActiveTabRaw(candidate);
+      let restoredSub = '';
+      if (candidate === 'admin_overview') {
+        restoredSub = hashSub || adminSubTab;
+        if (hashSub) setAdminSubTabRaw(hashSub);
+      } else if (candidate === 'teacher_attendance' || candidate === 'teacher_marks') {
+        restoredSub = hashSub || teacherSubTab;
+        if (hashSub) setTeacherSubTabRaw(hashSub);
+      }
       try {
         localStorage.setItem('eduflow_active_tab', candidate);
-        window.history.replaceState(null, '', `#${candidate}`);
+        window.history.replaceState(null, '', restoredSub ? `#${candidate}:${restoredSub}` : `#${candidate}`);
       } catch (e) {}
     } else {
       setActiveTab(defaultTab);
