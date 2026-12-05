@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   BookOpen, FileText, Download, Filter, Search, Calendar
 } from 'lucide-react';
@@ -99,7 +99,7 @@ export default function AlmanacViewer({ user, studentId }) {
 
               <div style={{ marginTop: '16px', borderTop: '1px solid #f1f5f9', paddingTop: '12px' }}>
                 <a
-                  href={doc.file_url.startsWith('http') ? doc.file_url : `${API_BASE || 'http://localhost:8000'}${doc.file_url}`}
+                  href={resolveAssetUrl(doc.file_url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-primary"

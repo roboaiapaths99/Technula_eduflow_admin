@@ -33,7 +33,7 @@ export default function ExamCreationWizard({
   const [idempotencyKey] = useState(() => `wiz-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   // Step 1 State
-  const [setup, setSetup] = useState({
+  const [setup, setSetup] = useState(() => ({
     preset: 'Unit Test 1',
     name: 'Unit Test 1',
     exam_code: 'UT-1',
@@ -48,7 +48,7 @@ export default function ExamCreationWizard({
     total_marks: 40,
     passing_percentage: 33,
     instructions: '',
-  });
+  }));
 
   // Step 2 State
   const [datesheetMode, setDatesheetMode] = useState('auto'); // 'auto' | 'upload'

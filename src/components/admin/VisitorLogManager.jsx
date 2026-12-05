@@ -50,6 +50,13 @@ export default function VisitorLogManager({ user }) {
 
   const handleCreate = async (e) => {
     e.preventDefault();
+    if (form.visitor_phone) {
+      const phoneErr = validateIndianMobile(form.visitor_phone);
+      if (phoneErr) {
+        setError(phoneErr);
+        return;
+      }
+    }
     setLogging(true);
     try {
       await api.logVisitor(form);

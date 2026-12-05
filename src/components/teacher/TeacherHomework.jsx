@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import { useRealtimeRefresh } from '../../realtime';
 import { BookOpen, Plus, CheckCircle2, Clock, AlertCircle, Check, X, Edit2, Trash2, Paperclip } from 'lucide-react';
 
@@ -12,7 +12,7 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
   const [attachmentName, setAttachmentName] = useState('');
 
   // Form State
-  const [hwForm, setHwForm] = useState({
+  const [hwForm, setHwForm] = useState(() => ({
     title: '',
     subject_id: '',
     description: '',
@@ -20,7 +20,7 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
     priority: 'MEDIUM',
     submission_mode: 'ONLINE_UPLOAD',
     attachment_url: '',
-  });
+  }));
 
   // Edit State
   const [editingHw, setEditingHw] = useState(null);
@@ -282,7 +282,7 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
               {hw.attachment_url && (
                 <div style={{ marginBottom: '14px' }}>
                   <a
-                    href={hw.attachment_url.startsWith('http') ? hw.attachment_url : `http://localhost:8000${hw.attachment_url}`}
+                    href={resolveAssetUrl(hw.attachment_url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     style={{
@@ -543,7 +543,7 @@ export default function TeacherHomework({ schoolId, user, grade = '10', section 
                           {st.submission_file_url && (
                             <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               <a
-                                href={st.submission_file_url.startsWith('http') ? st.submission_file_url : `http://localhost:8000${st.submission_file_url}`}
+                                href={resolveAssetUrl(st.submission_file_url)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 onClick={(e) => e.stopPropagation()}

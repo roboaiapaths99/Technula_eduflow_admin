@@ -13,7 +13,6 @@ export default defineConfig({
             if (id.includes('react')) return 'vendor-react';
             return 'vendor';
           }
-          if (id.includes('/components/admin/')) return 'portal-admin';
           if (id.includes('/components/teacher/')) return 'portal-teacher';
           if (id.includes('/components/parent/')) return 'portal-parent';
         },
@@ -23,5 +22,9 @@ export default defineConfig({
   server: {
     host: true,
     port: 5173,
+  },
+  test: {
+    environment: 'jsdom',
+    globals: true,
   },
 })

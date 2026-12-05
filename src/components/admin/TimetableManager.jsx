@@ -167,14 +167,18 @@ export default function TimetableManager({
         slot_type: existingSlot.slot_type || 'CLASS',
       });
     } else {
-      // Default times per period
-      const startH = 8 + Math.floor((periodNum - 1) * 0.75);
-      const startM = ((periodNum - 1) * 45) % 60;
+      // Default times per period (45-min slots starting at 08:00)
+      const startTotal = 8 * 60 + (periodNum - 1) * 45;
+      const endTotal = startTotal + 45;
+      const startH = Math.floor(startTotal / 60);
+      const startM = startTotal % 60;
+      const endH = Math.floor(endTotal / 60);
+      const endM = endTotal % 60;
       setSlotForm({
         day_of_week: dayIdx,
         period_number: periodNum,
         start_time: `${String(startH).padStart(2, '0')}:${String(startM).padStart(2, '0')}`,
-        end_time: `${String(startH).padStart(2, '0')}:${String(startM + 45).padStart(2, '0')}`,
+        end_time: `${String(endH).padStart(2, '0')}:${String(endM).padStart(2, '0')}`,
         subject_id: subjects[0]?.id || '',
         teacher_id: teachers[0]?.id || '',
         room_number: 'Room 101',

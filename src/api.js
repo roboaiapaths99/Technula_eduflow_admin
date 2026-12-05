@@ -7,12 +7,12 @@ export const API_BASE = (() => {
   }
   if (typeof window !== 'undefined') {
     if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      return 'http://localhost:8087';
+      return 'http://localhost:8000';
     }
     // In production, when served behind Nginx reverse proxy on https://eduflow.technula.com
     return `${window.location.protocol}//${window.location.host}/api`;
   }
-  return 'http://localhost:8087';
+  return 'http://localhost:8000';
 })();
 
 /**
@@ -43,7 +43,13 @@ export function setToken(token) {
 
 export function getUser() {
   const u = localStorage.getItem('technulaeduflow_user');
-  return u ? JSON.parse(u) : null;
+  if (!u) return null;
+  try {
+    return JSON.parse(u);
+  } catch {
+    localStorage.removeItem('technulaeduflow_user');
+    return null;
+  }
 }
 
 export function setUser(user) {
@@ -151,7 +157,11 @@ async function request(path, options = {}) {
     throw new Error(friendlyMessage);
   }
 
-  return res.json();
+  if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
 }
 
 export const api = {
@@ -316,11 +326,7 @@ export const api = {
   // ── Timetable & Homework ────────────────
   getTimetableToday: (grade = '10', section = 'A') =>
     request(`/timetable/today?grade=${grade}&section=${section}`),
-  getClassTimetable: (grade = '10', section = 'A') =>
-    request(`/timetable/class?grade=${grade}&section=${section}`),
   listStudentHomework: (studentId) =>
-    request(`/homework/student/${studentId}`),
-  getStudentHomework: (studentId) =>
     request(`/homework/student/${studentId}`),
 
   // ── Notifications ──────────────────────
@@ -686,7 +692,7 @@ export const api = {
     formData.append('student_id', studentId);
     formData.append('file', file);
     if (remarks) formData.append('remarks', remarks);
-    const token = getAuthToken();
+    const token = getToken();
     const res = await fetch(`${API_BASE}/homework/${hwId}/submit`, {
       method: 'POST',
       headers: {
@@ -698,7 +704,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Homework upload failed' }));
       throw new Error(err.detail || 'Homework upload failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
 
   // ── 2-Stage Bulk Student Import ──────────
@@ -706,7 +716,6 @@ export const api = {
   commitBulkStudents: (data) => request('/admin/students/bulk-commit', { method: 'POST', body: JSON.stringify(data) }),
 
   // ── Admin Edit/Delete Extensions ─────────
-  adminUpdateUser: (userId, data) => request(`/admin/users/${userId}`, { method: 'PUT', body: JSON.stringify(data) }),
   adminDeleteUser: (userId) => request(`/admin/users/${userId}`, { method: 'DELETE' }),
   adminUpdateExam: (examId, data) => request(`/admin/exams/${examId}`, { method: 'PUT', body: JSON.stringify(data) }),
   adminDeleteExam: (examId) => request(`/admin/exams/${examId}`, { method: 'DELETE' }),
@@ -723,17 +732,6 @@ export const api = {
 
   // ── Fee Structure Edit ───────────────────
   updateFeeStructure: (structureId, data) => request(`/fees/structures/${structureId}`, { method: 'PUT', body: JSON.stringify(data) }),
-
-  // ── Timetable Edit/Delete ────────────────
-  updateTimetableSlot: (slotId, data) => request(`/timetable/slots/${slotId}`, { method: 'PUT', body: JSON.stringify(data) }),
-  deleteTimetableSlot: (slotId) => request(`/timetable/slots/${slotId}`, { method: 'DELETE' }),
-  getTimetableSubstitutions: (dateStr) => {
-    const p = new URLSearchParams();
-    if (dateStr) p.append('date', dateStr);
-    return request(`/timetable/substitutions?${p.toString()}`);
-  },
-  autoAllocateSubstitutes: (data) => request('/timetable/substitutions/auto-allocate', { method: 'POST', body: JSON.stringify(data) }),
-  deleteTimetableSubstitution: (subId) => request(`/timetable/substitutions/${subId}`, { method: 'DELETE' }),
 
   // ── Announcement Edit/Delete ─────────────
   updateAnnouncement: (id, data) => request(`/announcements/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
@@ -753,7 +751,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
       throw new Error(err.detail || 'Upload failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
 
   // ── Chat System ──────────────────────────
@@ -779,7 +781,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Upload failed' }));
       throw new Error(err.detail || 'Upload failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
   getStudentExamSheets: (studentId, requesterUserId) =>
     request(`/exam-sheets/student/${studentId}${requesterUserId ? `?requester_user_id=${requesterUserId}` : ''}`),
@@ -801,7 +807,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Asset upload failed' }));
       throw new Error(err.detail || 'Asset upload failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
   applyCertificate: (data) => request('/certificates/apply', { method: 'POST', body: JSON.stringify(data) }),
   listCertificateRequests: (schoolId, status) =>
@@ -820,6 +830,7 @@ export const api = {
   getPTCSlots: (eventId, teacherId) =>
     request(`/ptc/slots?event_id=${eventId}${teacherId ? `&teacher_id=${teacherId}` : ''}`),
   bookPTCSlot: (data) => request('/ptc/book', { method: 'POST', body: JSON.stringify(data) }),
+  cancelPTCBooking: (bookingId) => request(`/ptc/bookings/${bookingId}/cancel`, { method: 'POST' }),
   getParentPTCAppointments: (parentUserId) => request(`/ptc/parent/${parentUserId}`),
 
   // ── Phase 2: Counter Cash & Verified Receipts ──
@@ -940,9 +951,10 @@ export const api = {
 
   // ── Staff & Custom Roles Management ────
   getAvailableRoles: () => request('/admin/roles'),
-  updateAdminUser: (userId, data) => request(`/admin/users/${userId}`, { method: 'PUT', body: JSON.stringify(data) }),
   resetUserPassword: (userId, password) => request(`/admin/users/${userId}/reset-password`, { method: 'POST', body: JSON.stringify({ password }) }),
   deleteAdminUser: (userId) => request(`/admin/users/${userId}`, { method: 'DELETE' }),
+  getSubjects: (schoolId) => request(`/admin/subjects${schoolId ? `?school_id=${encodeURIComponent(schoolId)}` : ''}`),
+  getTeachers: (schoolId) => request(`/admin/users?role=Teacher${schoolId ? `&school_id=${encodeURIComponent(schoolId)}` : ''}`),
 
   // ── Bulk Student CSV Upload ────────────
   downloadStudentCsvTemplateUrl: () => `${API_BASE}/admin/students/csv-template`,
@@ -961,7 +973,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'CSV upload failed' }));
       throw new Error(err.detail || 'CSV upload failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
 
   // ── Subscription & PayU Payment Gateway ──
@@ -979,6 +995,8 @@ export const api = {
   // ── Gate Pass Lifecycle (#1) ───────────
   requestGatePass: (data) => request('/gate-passes/request', { method: 'POST', body: JSON.stringify(data) }),
   getParentGatePasses: (studentId) => request(`/gate-passes/parent${studentId ? `?student_id=${studentId}` : ''}`),
+  getTeacherClassGatePasses: (grade, section) =>
+    request(`/gate-passes/teacher/class?grade=${encodeURIComponent(grade || '')}&section=${encodeURIComponent(section || '')}`),
   cancelGatePass: (passId) => request(`/gate-passes/${passId}/cancel`, { method: 'POST' }),
   getAdminGatePassQueue: (params = {}) => {
     const q = new URLSearchParams();
@@ -1035,7 +1053,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Datesheet parsing failed' }));
       throw new Error(err.detail || 'Datesheet parsing failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
 
   // ── Phase 6: Unified Examination, Paper, Datesheet & Lifecycle APIs ──
@@ -1072,7 +1094,11 @@ export const api = {
       const err = await res.json().catch(() => ({ detail: 'Datesheet parse failed' }));
       throw new Error(err.detail || 'Datesheet parse failed');
     }
-    return res.json();
+    if (res.status === 204) {
+    return null;
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
   },
   commitExamDatesheet: (examId, data) => request(`/exams/${examId}/datesheet/commit`, { method: 'POST', body: JSON.stringify(data) }),
   fetchPrintableDatesheetHtml: async (examId, grade = '', section = '') => {

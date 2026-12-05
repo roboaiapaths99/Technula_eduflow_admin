@@ -18,10 +18,8 @@ export default function CsvPreviewModal({
   const [committing, setCommitting] = useState(false);
   const [commitError, setCommitError] = useState(null);
 
-  if (!previewData) return null;
-
-  const columns = previewData.columns || [];
-  const op = previewData.operation;
+  const columns = previewData?.columns || [];
+  const op = previewData?.operation;
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -55,6 +53,8 @@ export default function CsvPreviewModal({
     }
     return { total: rows.length, valid, invalid, duplicates, updates, created, includedAmt };
   }, [rows, op]);
+
+  if (!previewData) return null;
 
   const toggleInclude = (rowNumber) => {
     setRows((prev) => prev.map((r) => (r.row_number === rowNumber ? { ...r, included: !r.included } : r)));

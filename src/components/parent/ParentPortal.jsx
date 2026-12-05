@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import { useRealtimeRefresh } from '../../realtime';
 import TrendLine from '../analytics/TrendLine';
 import ChatDrawer from '../communication/ChatDrawer';
@@ -19,7 +19,7 @@ import {
   CheckCircle2, AlertCircle, Clock, QrCode, ArrowUpRight,
   FileText, Plus, ShieldCheck, Printer, Download, MessageSquare, Paperclip, Upload,
   TrendingUp, Users, RefreshCw, X, Check, Eye, Bell, UserCheck,
-  PartyPopper, Cake, Sparkles
+  PartyPopper, Cake, Sparkles, GraduationCap
 } from 'lucide-react';
 
 export default function ParentPortal({ user, onOpenReportCard }) {
@@ -179,11 +179,13 @@ export default function ParentPortal({ user, onOpenReportCard }) {
       const [dues, hw, leaves, sched, tr, ptcEvs, ptcBks, certs, diary] = await Promise.all([
         api.getStudentFeeDues(studentId).catch(() => null),
         api.getStudentHomework(studentId).catch(() => []),
+        api.getStudentLeaves(studentId).catch(() => []),
         (studentInfo?.grade && studentInfo?.section)
           ? api.getTodaySchedule(schoolId, studentInfo.grade, studentInfo.section).catch(() => null)
           : Promise.resolve(null),
-        schoolId ? api.listPTCEvents(schoolId).catch(() => []) : [],
-        user?.id ? api.getParentPTCAppointments(user.id).catch(() => []) : [],
+        api.getStudentTrend(studentId).catch(() => null),
+        schoolId ? api.listPTCEvents(schoolId).catch(() => []) : Promise.resolve([]),
+        user?.id ? api.getParentPTCAppointments(user.id).catch(() => []) : Promise.resolve([]),
         api.getStudentCertificates(studentId).catch(() => []),
         api.getStudentDiary(studentId).catch(() => []),
       ]);
@@ -293,10 +295,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
   const handleCancelPTC = async (bookingId) => {
     if (!window.confirm('Are you sure you want to cancel this conference appointment?')) return;
     try {
-      const res = await fetch(`${api.API_BASE || 'http://localhost:8000'}/ptc/bookings/${bookingId}/cancel`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-      }).then(r => r.json());
+      await api.cancelPTCBooking(bookingId);
       setMessage('Appointment cancelled and slot released.');
       const bks = await api.getParentPTCAppointments(user.id).catch(() => []);
       setPtcBookings(bks || []);
@@ -602,7 +601,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
           {studentInfo?.photo_url ? (
             <img
-              src={studentInfo.photo_url.startsWith('http') ? studentInfo.photo_url : `http://localhost:8000${studentInfo.photo_url}`}
+              src={resolveAssetUrl(studentInfo.photo_url)}
               alt={studentInfo.name}
               style={{ width: '56px', height: '56px', borderRadius: '50%', objectFit: 'cover', border: '3px solid rgba(255,255,255,0.4)', background: '#fff' }}
               onError={(e) => { e.target.style.display = 'none'; }}
@@ -1008,7 +1007,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
                 {hw.attachment_url && (
                   <div style={{ marginTop: '10px' }}>
                     <a
-                      href={hw.attachment_url.startsWith('http') ? hw.attachment_url : `http://localhost:8000${hw.attachment_url}`}
+                      href={resolveAssetUrl(hw.attachment_url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{
@@ -1030,7 +1029,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
                 {hw.submission_file_url && (
                   <div style={{ marginTop: '8px' }}>
                     <a
-                      href={hw.submission_file_url.startsWith('http') ? hw.submission_file_url : `http://localhost:8000${hw.submission_file_url}`}
+                      href={resolveAssetUrl(hw.submission_file_url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       style={{
@@ -1364,7 +1363,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
             <div style={{ textAlign: 'center', borderBottom: '2px solid #e2e8f0', paddingBottom: '14px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
               {printedReceipt.school?.logo_url && (
                 <img
-                  src={printedReceipt.school.logo_url.startsWith('http') ? printedReceipt.school.logo_url : `${API_BASE}${printedReceipt.school.logo_url}`}
+                  src={resolveAssetUrl(printedReceipt.school.logo_url)}
                   alt="School Crest"
                   style={{ height: '48px', objectFit: 'contain', marginBottom: '8px' }}
                 />
@@ -1393,7 +1392,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 {printedReceipt.school?.stamp_url && (
                   <img
-                    src={printedReceipt.school.stamp_url.startsWith('http') ? printedReceipt.school.stamp_url : `${API_BASE}${printedReceipt.school.stamp_url}`}
+                    src={resolveAssetUrl(printedReceipt.school.stamp_url)}
                     alt="School Seal"
                     style={{ width: '56px', height: '56px', objectFit: 'contain', opacity: 0.9 }}
                   />
@@ -1407,7 +1406,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
               <div style={{ textAlign: 'center', minWidth: '110px' }}>
                 {printedReceipt.school?.signature_url ? (
                   <img
-                    src={printedReceipt.school.signature_url.startsWith('http') ? printedReceipt.school.signature_url : `${API_BASE}${printedReceipt.school.signature_url}`}
+                    src={resolveAssetUrl(printedReceipt.school.signature_url)}
                     alt="Principal Signature"
                     style={{ height: '34px', maxWidth: '100px', objectFit: 'contain', marginBottom: '2px' }}
                   />

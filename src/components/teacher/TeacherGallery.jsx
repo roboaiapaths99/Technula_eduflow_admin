@@ -139,11 +139,7 @@ export default function TeacherGallery({ user, grade, section }) {
   const handleDeletePhoto = async (photoId) => {
     if (!selectedAlbum) return;
     try {
-      await api.deletePhotoFromAlbum?.(selectedAlbum.id, photoId) ||
-        fetch(`${api.API_BASE || 'http://localhost:8000'}/gallery/albums/${selectedAlbum.id}/photos/${photoId}`, {
-          method: 'DELETE',
-          headers: { 'Authorization': `Bearer ${localStorage.getItem('technulaeduflow_token')}` }
-        });
+      await api.deletePhotoFromAlbum(selectedAlbum.id, photoId);
       loadAlbumDetail(selectedAlbum.id);
     } catch (err) {
       alert('Failed to delete photo');

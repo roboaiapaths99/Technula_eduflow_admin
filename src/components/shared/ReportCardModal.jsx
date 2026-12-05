@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Printer, Download, ExternalLink, AlertCircle } from 'lucide-react';
 import { api } from '../../api';
+import { openPrintWindow } from '../../utils/printWindow';
 
 export default function ReportCardModal({ studentId, studentName, examId, onClose }) {
   const effectiveExamId = examId || 'latest';
@@ -27,12 +28,7 @@ export default function ReportCardModal({ studentId, studentName, examId, onClos
 
   const handleOpenFullScreen = () => {
     if (!htmlContent) return;
-    const win = window.open('', '_blank');
-    if (win) {
-      win.document.open();
-      win.document.write(htmlContent);
-      win.document.close();
-    }
+    openPrintWindow(htmlContent);
   };
 
   const handleDownload = () => {

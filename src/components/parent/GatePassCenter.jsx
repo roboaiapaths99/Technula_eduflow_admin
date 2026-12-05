@@ -21,7 +21,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
   const [message, setMessage] = useState(null);
   const [error, setError] = useState(null);
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => ({
     pass_type: 'early_leave',
     accompanied_by_name: '',
     accompanied_by_relation: 'Mother',
@@ -29,7 +29,8 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
     reason: '',
     expected_out_time: toLocalDatetimeInputValue(Date.now() + 30 * 60000),
     expected_return_time: '',
-  });
+  }));
+  const [minOutTime] = useState(() => toLocalDatetimeInputValue(Date.now()));
 
   useEffect(() => {
     if (studentId) loadPasses();
@@ -499,7 +500,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
                   <input
                     type="datetime-local"
                     required
-                    min={toLocalDatetimeInputValue(Date.now())}
+                    min={minOutTime}
                     value={form.expected_out_time}
                     onChange={(e) => setForm({ ...form, expected_out_time: e.target.value })}
                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}
@@ -510,7 +511,7 @@ export default function GatePassCenter({ user, studentId, studentInfo }) {
                   <label style={{ fontSize: '12px', fontWeight: 700, color: '#475569' }}>Expected Return (Optional)</label>
                   <input
                     type="datetime-local"
-                    min={form.expected_out_time || toLocalDatetimeInputValue(Date.now())}
+                    min={form.expected_out_time || minOutTime}
                     value={form.expected_return_time}
                     onChange={(e) => setForm({ ...form, expected_return_time: e.target.value })}
                     style={{ width: '100%', padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', marginTop: '4px', boxSizing: 'border-box' }}

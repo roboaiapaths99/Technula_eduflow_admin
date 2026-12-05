@@ -1,26 +1,26 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { api, getUser, getToken, setToken, setUser as saveStoredUser, logout } from './api';
 import { connectRealtime, disconnectRealtime } from './realtime';
 import { applySchoolTheme, resetSchoolTheme } from './utils/schoolTheme';
 import Navbar from './components/shared/Navbar';
 import LoginModal from './components/shared/LoginModal';
 import ForceResetPasswordScreen from './components/shared/ForceResetPasswordScreen';
-import AdminDashboard from './components/admin/AdminDashboard';
-import SuperAdminDashboard from './components/superadmin/SuperAdminDashboard';
-import TeacherPWA from './components/teacher/TeacherPWA';
-import RiskCenter from './components/shared/RiskCenter';
-import TicketsCenter from './components/communication/TicketsCenter';
-import AnnouncementsCenter from './components/communication/AnnouncementsCenter';
 import ReportCardModal from './components/shared/ReportCardModal';
-import ParentPortal from './components/parent/ParentPortal';
-import StudentPortal from './components/student/StudentPortal';
-import ExamSheetManager from './components/admin/ExamSheetManager';
-import CertificatesManager from './components/admin/CertificatesManager';
-import PTCManager from './components/admin/PTCManager';
-import GateSecurityScanner from './components/security/GateSecurityScanner';
-import { MessageSquare, Smartphone, ArrowLeft } from 'lucide-react';
+import { MessageSquare, Smartphone, ArrowLeft, AlertTriangle } from 'lucide-react';
 
-import PublicPrivacyPolicy from './components/public/PublicPrivacyPolicy';
+const AdminDashboard = lazy(() => import('./components/admin/AdminDashboard'));
+const SuperAdminDashboard = lazy(() => import('./components/superadmin/SuperAdminDashboard'));
+const TeacherPWA = lazy(() => import('./components/teacher/TeacherPWA'));
+const RiskCenter = lazy(() => import('./components/shared/RiskCenter'));
+const TicketsCenter = lazy(() => import('./components/communication/TicketsCenter'));
+const AnnouncementsCenter = lazy(() => import('./components/communication/AnnouncementsCenter'));
+const ParentPortal = lazy(() => import('./components/parent/ParentPortal'));
+const StudentPortal = lazy(() => import('./components/student/StudentPortal'));
+const ExamSheetManager = lazy(() => import('./components/admin/ExamSheetManager'));
+const CertificatesManager = lazy(() => import('./components/admin/CertificatesManager'));
+const PTCManager = lazy(() => import('./components/admin/PTCManager'));
+const GateSecurityScanner = lazy(() => import('./components/security/GateSecurityScanner'));
+const PublicPrivacyPolicy = lazy(() => import('./components/public/PublicPrivacyPolicy'));
 
 export default function App() {
   const [user, setUser] = useState(getUser());
@@ -109,13 +109,20 @@ export default function App() {
   useEffect(() => {
     const onPopState = () => {
       const parts = (window.location.hash || '').replace('#', '').trim().split(':');
-      if (parts[0]) setActiveTabRaw(parts[0]);
-      if (parts[0] === 'admin_overview' && parts[1]) setAdminSubTabRaw(parts[1]);
-      if ((parts[0] === 'teacher_attendance' || parts[0] === 'teacher_marks') && parts[1]) setTeacherSubTabRaw(parts[1]);
+      const role = (user?.role || '').toLowerCase();
+      const validTabs = getValidTabsForRole(role);
+      const nextTab = parts[0];
+      if (nextTab && (!user || validTabs.includes(nextTab))) {
+        setActiveTabRaw(nextTab);
+        if (nextTab === 'admin_overview' && parts[1]) setAdminSubTabRaw(parts[1]);
+        if ((nextTab === 'teacher_attendance' || nextTab === 'teacher_marks') && parts[1]) setTeacherSubTabRaw(parts[1]);
+      } else if (user) {
+        setActiveTabRaw(getDefaultTabForRole(role));
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [user?.role]);
 
   const [selectedReportCard, setSelectedReportCard] = useState(null);
   const [originalSuperAdmin, setOriginalSuperAdmin] = useState(null);
@@ -128,17 +135,6 @@ export default function App() {
     const h = (window.location.hash || '').toLowerCase();
     return p.includes('privacy') || p.includes('data-deletion') || s.includes('privacy') || h.includes('privacy');
   });
-
-  if (viewingPrivacy) {
-    return (
-      <PublicPrivacyPolicy
-        onBack={() => {
-          setViewingPrivacy(false);
-          window.history.pushState({}, '', '/');
-        }}
-      />
-    );
-  }
 
   // Restore and validate active tab based on role and stored session
   useEffect(() => {
@@ -191,11 +187,13 @@ export default function App() {
     try {
       localStorage.removeItem('eduflow_active_tab');
       localStorage.removeItem('eduflow_admin_tab');
+      localStorage.removeItem('eduflow_teacher_tab');
       localStorage.removeItem('eduflow_fees_subtab');
       window.history.replaceState(null, '', window.location.pathname);
     } catch (e) {}
     setUser(null);
     setOriginalSuperAdmin(null);
+    setOriginalSuperAdminToken(null);
   };
 
   const handleOpenReportCard = (studentId, studentName, examId) => {
@@ -231,6 +229,19 @@ export default function App() {
     }
     return () => {};
   }, [user?.id]);
+
+  if (viewingPrivacy) {
+    return (
+      <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Loading...</div>}>
+        <PublicPrivacyPolicy
+          onBack={() => {
+            setViewingPrivacy(false);
+            window.history.pushState({}, '', '/');
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   if (!user || !getToken()) {
     return <LoginModal onLoginSuccess={(u) => setUser(u)} onOpenPrivacy={() => setViewingPrivacy(true)} />;
@@ -292,9 +303,10 @@ export default function App() {
       />
 
       <main style={{ flex: 1 }}>
+        <Suspense fallback={<div style={{ padding: '48px', textAlign: 'center', color: 'var(--text-muted)', fontWeight: 600 }}>Loading workspace...</div>}>
 
         {/* SuperAdmin Master SaaS View */}
-        {(isSuperAdmin || activeTab === 'superadmin_overview') && (
+        {isSuperAdmin && activeTab === 'superadmin_overview' && (
           <SuperAdminDashboard
             user={user}
             onImpersonateSuccess={handleImpersonateSuccess}
@@ -302,7 +314,7 @@ export default function App() {
         )}
 
         {/* Tab Views */}
-        {activeTab === 'admin_overview' && !isSuperAdmin && (
+        {activeTab === 'admin_overview' && isAdmin && (
           <AdminDashboard
             user={user}
             onOpenReportCard={handleOpenReportCard}
@@ -371,6 +383,7 @@ export default function App() {
         {activeTab === 'gate_scanner' && (
           <GateSecurityScanner user={user} onLogout={handleLogout} />
         )}
+        </Suspense>
       </main>
 
       {/* Report Card Viewer Modal */}

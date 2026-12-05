@@ -16,7 +16,7 @@ export default function PTCManager({ user }) {
   // New Event Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState(() => ({
     title: 'Term 2 Board Readiness Parent-Teacher Conference',
     description: '1-on-1 Academic Consultation & Board Preparation Discussion',
     event_date: new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0],
@@ -25,7 +25,7 @@ export default function PTCManager({ user }) {
     slot_duration_mins: 15,
     room_or_link: 'Academic Block - Room 102',
     grade: '10'
-  });
+  }));
 
   const loadEvents = async () => {
     setLoading(true);

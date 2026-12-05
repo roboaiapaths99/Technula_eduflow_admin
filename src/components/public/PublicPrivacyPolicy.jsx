@@ -1,6 +1,6 @@
 import React from 'react';
 
-export default function PublicPrivacyPolicy() {
+export default function PublicPrivacyPolicy({ onBack }) {
   return (
     <div style={{
       maxWidth: '860px',
@@ -10,6 +10,24 @@ export default function PublicPrivacyPolicy() {
       color: '#1e293b',
       lineHeight: '1.7'
     }}>
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          style={{
+            marginBottom: '20px',
+            padding: '8px 14px',
+            borderRadius: '8px',
+            border: '1px solid #cbd5e1',
+            background: '#fff',
+            color: '#0f172a',
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          ← Back to Sign In
+        </button>
+      )}
       {/* Header */}
       <div style={{
         borderBottom: '2px solid #e2e8f0',

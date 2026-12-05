@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   ShieldCheck, QrCode, Search, CheckCircle2, AlertCircle, ArrowUpRight,
   ArrowDownLeft, Clock, User, Phone, MapPin, Camera, LogOut, Check,
@@ -466,7 +466,7 @@ export default function GateSecurityScanner({ user, onLogout }) {
                   <div style={{ display: 'flex', gap: '14px', alignItems: 'center' }}>
                     {verifiedPass.student.photo_url ? (
                       <img
-                        src={verifiedPass.student.photo_url.startsWith('http') ? verifiedPass.student.photo_url : `${API_BASE || 'http://localhost:8000'}${verifiedPass.student.photo_url}`}
+                        src={resolveAssetUrl(verifiedPass.student.photo_url)}
                         alt={verifiedPass.student.name}
                         style={{ width: '64px', height: '64px', borderRadius: '12px', objectFit: 'cover', border: '2px solid #fff' }}
                       />
@@ -502,7 +502,7 @@ export default function GateSecurityScanner({ user, onLogout }) {
                   <div style={{ display: 'flex', gap: '14px', alignItems: 'center' }}>
                     {verifiedPass.visitor_photo_url ? (
                       <img
-                        src={verifiedPass.visitor_photo_url.startsWith('http') ? verifiedPass.visitor_photo_url : `${API_BASE || 'http://localhost:8000'}${verifiedPass.visitor_photo_url}`}
+                        src={resolveAssetUrl(verifiedPass.visitor_photo_url)}
                         alt={verifiedPass.accompanied_by_name}
                         style={{ width: '64px', height: '64px', borderRadius: '12px', objectFit: 'cover', border: '2px solid #f59e0b' }}
                       />

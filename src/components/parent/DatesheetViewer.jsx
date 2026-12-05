@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
+import { openPrintWindow } from '../../utils/printWindow';
 import {
   Calendar, FileText, Download, Clock, MapPin, CheckCircle2, AlertCircle
 } from 'lucide-react';
@@ -34,12 +35,7 @@ export default function DatesheetViewer({ user, studentId }) {
   const handleOpenPrintable = async (examId) => {
     try {
       const html = await api.fetchPrintableDatesheetHtml(examId);
-      const w = window.open('', '_blank');
-      if (w) {
-        w.document.open();
-        w.document.write(html);
-        w.document.close();
-      }
+      openPrintWindow(html);
     } catch (err) {
       alert('Failed to open printable datesheet');
     }
@@ -48,12 +44,7 @@ export default function DatesheetViewer({ user, studentId }) {
   const handleOpenReportCard = async (examId) => {
     try {
       const html = await api.fetchReportCardHtml(studentId, examId);
-      const w = window.open('', '_blank');
-      if (w) {
-        w.document.open();
-        w.document.write(html);
-        w.document.close();
-      }
+      openPrintWindow(html);
     } catch (err) {
       alert(err.message || 'Report card is not available yet');
     }
@@ -172,7 +163,7 @@ export default function DatesheetViewer({ user, studentId }) {
 
             {ds.pdf_url && (
               <a
-                href={ds.pdf_url.startsWith('http') ? ds.pdf_url : `${API_BASE || 'http://localhost:8000'}${ds.pdf_url}`}
+                href={resolveAssetUrl(ds.pdf_url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="btn-primary"

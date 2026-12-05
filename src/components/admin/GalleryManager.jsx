@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   Image, Plus, Trash2, Upload, CheckCircle2, AlertCircle,
   Calendar, Layers, Eye, X, Edit3
@@ -194,7 +194,7 @@ export default function GalleryManager({ user }) {
               <div style={{ height: '160px', background: '#f1f5f9', position: 'relative', overflow: 'hidden' }}>
                 {a.cover_photo_url ? (
                   <img
-                    src={a.cover_photo_url.startsWith('http') ? a.cover_photo_url : `${API_BASE || 'http://localhost:8000'}${a.cover_photo_url}`}
+                    src={resolveAssetUrl(a.cover_photo_url)}
                     alt={a.title}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
@@ -289,7 +289,7 @@ export default function GalleryManager({ user }) {
             {selectedAlbum.photos.map((p) => (
               <div key={p.id} style={{ position: 'relative', height: '120px', borderRadius: '8px', overflow: 'hidden', border: '1px solid #cbd5e1' }}>
                 <img
-                  src={p.image_url.startsWith('http') ? p.image_url : `${API_BASE || 'http://localhost:8000'}${p.image_url}`}
+                  src={resolveAssetUrl(p.image_url)}
                   alt={p.caption || 'Photo'}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />

@@ -878,11 +878,11 @@ export default function FacultyWorkspace({
           assignments={assignments}
           academicYear={yearFilter}
           onClose={() => setProfileTeacherId(null)}
-          onEditFaculty={(t) => { setProfileTeacherId(null); onOpenEditFaculty && onOpenEditFaculty(t); }}
+          onEditFaculty={(t) => { setProfileTeacherId(null); if (onOpenEditFaculty) onOpenEditFaculty(t); }}
           onManageAssignments={(tId) => { setProfileTeacherId(null); setDrawerTeacherId(tId); }}
           onNewAssignment={(tId) => {
             setProfileTeacherId(null);
-            onOpenBulkAssign && onOpenBulkAssign(tId, '', yearFilter || academicYear || '2025-26', 'SubjectTeacher');
+            if (onOpenBulkAssign) onOpenBulkAssign(tId, '', yearFilter || academicYear || '2025-26', 'SubjectTeacher');
           }}
         />
       )}
@@ -897,7 +897,7 @@ export default function FacultyWorkspace({
           onClose={() => setDrawerTeacherId(null)}
           onOpenBulkAssign={(tId, sId, yr) => {
             setDrawerTeacherId(null);
-            onOpenBulkAssign && onOpenBulkAssign(tId, sId, yr, sId ? 'SubjectTeacher' : 'ClassTeacher');
+            if (onOpenBulkAssign) onOpenBulkAssign(tId, sId, yr, sId ? 'SubjectTeacher' : 'ClassTeacher');
           }}
           onRefresh={onRefresh}
         />

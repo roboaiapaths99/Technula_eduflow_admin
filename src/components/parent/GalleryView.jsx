@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   Image, X, ChevronLeft, ChevronRight, Download, Calendar, Layers
 } from 'lucide-react';
@@ -91,7 +91,7 @@ export default function GalleryView({ user, studentId }) {
             <div style={{ height: '180px', position: 'relative', overflow: 'hidden', background: '#f1f5f9' }}>
               {alb.cover_photo_url ? (
                 <img
-                  src={alb.cover_photo_url.startsWith('http') ? alb.cover_photo_url : `${API_BASE || 'http://localhost:8000'}${alb.cover_photo_url}`}
+                  src={resolveAssetUrl(alb.cover_photo_url)}
                   alt={alb.title}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
@@ -146,7 +146,7 @@ export default function GalleryView({ user, studentId }) {
 
             <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
               <a
-                href={activeAlbum.photos[lightboxIndex].image_url.startsWith('http') ? activeAlbum.photos[lightboxIndex].image_url : `${API_BASE || 'http://localhost:8000'}${activeAlbum.photos[lightboxIndex].image_url}`}
+                href={resolveAssetUrl(activeAlbum.photos[lightboxIndex].image_url)}
                 target="_blank"
                 download
                 rel="noopener noreferrer"
@@ -178,7 +178,7 @@ export default function GalleryView({ user, studentId }) {
 
             <div style={{ maxWidth: '85vw', maxHeight: '75vh', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
               <img
-                src={activeAlbum.photos[lightboxIndex].image_url.startsWith('http') ? activeAlbum.photos[lightboxIndex].image_url : `${API_BASE || 'http://localhost:8000'}${activeAlbum.photos[lightboxIndex].image_url}`}
+                src={resolveAssetUrl(activeAlbum.photos[lightboxIndex].image_url)}
                 alt={activeAlbum.photos[lightboxIndex].caption || 'Photo'}
                 style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', borderRadius: '8px' }}
               />

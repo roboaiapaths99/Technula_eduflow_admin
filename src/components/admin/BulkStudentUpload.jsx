@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../api';
 
-export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
+export default function BulkStudentUpload({ schoolId, onSuccess = () => { } }) {
   const [file, setFile] = useState(null);
   const [dragActive, setDragActive] = useState(false);
   const [previewRows, setPreviewRows] = useState([]);
@@ -126,16 +126,23 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
 
   const handleDownloadTemplate = () => {
     const csvContent =
-      'data:text/csv;charset=utf-8,' +
-      encodeURIComponent(
-        'name,admission_no,grade,section,roll_no,gender,father_name,mother_name,parent_phone,parent_email,blood_group,address\n' +
-          'Aarav Sharma,ADM-2026-001,10,A,1,Male,Rajesh Sharma,Sunita Sharma,9876543210,rajesh@example.com,B+,12 Park Street Delhi\n' +
-          'Ananya Patel,ADM-2026-002,10,A,2,Female,Kiran Patel,Pooja Patel,9876543211,kiran@example.com,O+,44 Gandhi Road Ahmedabad\n' +
-          'Rohan Gupta,ADM-2026-003,10,B,1,Male,Amit Gupta,Rekha Gupta,9876543212,amit@example.com,A+,77 Ring Road Bengaluru\n'
-      );
+      'name,admission_no,grade,section,roll_no,gender,dob,father_name,father_phone,mother_name,mother_phone,blood_group,address,emergency_contact_name,emergency_contact_phone\n' +
+      'Aarav Sharma,ADM-2026-001,10,A,1,Male,2010-05-15,Rajesh Sharma,9000004001,Sunita Sharma,9000004002,B+,Faridabad,Rajesh Sharma,9000004001\n' +
+      'Ananya Patel,ADM-2026-002,7,A,2,Female,2013-06-12,Kiran Patel,9000004003,Pooja Patel,9000004004,O+,Faridabad,Kiran Patel,9000004003\n';
+
     const link = document.createElement('a');
-    link.setAttribute('href', csvContent);
-    link.setAttribute('download', 'school_students_upload_template.csv');
+
+    link.setAttribute(
+      'href',
+      'data:text/csv;charset=utf-8,' +
+      encodeURIComponent(csvContent)
+    );
+
+    link.setAttribute(
+      'download',
+      'school_students_upload_template.csv'
+    );
+
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -165,9 +172,9 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
       : studentsList.map((s) => s.id || s.student_id).filter(Boolean);
     const fallbackAdmissions = (!singleStudentId && targetIds.length === 0)
       ? [
-          ...(result?.skipped_records || []).map((s) => s.admission_no),
-          ...(previewRows || []).map((r) => r.admission_no),
-        ].filter(Boolean)
+        ...(result?.skipped_records || []).map((s) => s.admission_no),
+        ...(previewRows || []).map((r) => r.admission_no),
+      ].filter(Boolean)
       : [];
 
     if (targetIds.length === 0 && fallbackAdmissions.length === 0) {
@@ -591,7 +598,7 @@ export default function BulkStudentUpload({ schoolId, onSuccess = () => {} }) {
                           Class {st.grade} - {st.section}
                         </td>
                         <td style={{ padding: '10px 16px', color: '#64748b' }}>
-                          {st.parent_phone || '—'}
+                          {st.father_phone || st.mother_phone || st.parent_phone || '—'}
                         </td>
                         <td style={{ padding: '10px 16px' }}>
                           <span

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   MessageSquare, Send, Paperclip, Mic, X, Image, FileText,
   Play, Pause, ArrowLeft, CheckCheck, Check, Video, Phone
@@ -169,24 +169,24 @@ export default function ChatDrawer({ user, onClose }) {
           )}
           {msg.message_type === 'IMAGE' && (
             <div>
-              <img src={`${API_BASE}${msg.media_url}`} alt="shared" style={{
+              <img src={resolveAssetUrl(msg.media_url)} alt="shared" style={{
                 maxWidth: '260px', borderRadius: '10px', cursor: 'pointer',
-              }} onClick={() => window.open(`${API_BASE}${msg.media_url}`, '_blank')} />
+              }} onClick={() => window.open(resolveAssetUrl(msg.media_url), '_blank')} />
             </div>
           )}
           {msg.message_type === 'VOICE' && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Mic size={16} />
-              <audio controls src={`${API_BASE}${msg.media_url}`} style={{ height: '32px', maxWidth: '200px' }} />
+              <audio controls src={resolveAssetUrl(msg.media_url)} style={{ height: '32px', maxWidth: '200px' }} />
             </div>
           )}
           {msg.message_type === 'VIDEO' && (
-            <video controls src={`${API_BASE}${msg.media_url}`} style={{
+            <video controls src={resolveAssetUrl(msg.media_url)} style={{
               maxWidth: '260px', borderRadius: '10px',
             }} />
           )}
           {msg.message_type === 'FILE' && (
-            <a href={`${API_BASE}${msg.media_url}`} target="_blank" rel="noopener noreferrer"
+            <a href={resolveAssetUrl(msg.media_url)} target="_blank" rel="noopener noreferrer"
               style={{ display: 'flex', alignItems: 'center', gap: '6px', color: isMine ? '#fff' : 'var(--primary)', textDecoration: 'none' }}>
               <FileText size={16} /> {msg.media_filename || 'Download File'}
             </a>

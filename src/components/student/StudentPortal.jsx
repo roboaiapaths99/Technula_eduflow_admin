@@ -3,7 +3,7 @@ import {
   Calendar, CheckCircle, Clock, BookOpen, AlertCircle,
   FileText, Award, Bell, ChevronRight, User, Sparkles
 } from 'lucide-react';
-import { api } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import { useRealtimeRefresh } from '../../realtime';
 
 export default function StudentPortal({ user, onOpenReportCard }) {
@@ -109,7 +109,7 @@ export default function StudentPortal({ user, onOpenReportCard }) {
             border: '2px solid rgba(255, 255, 255, 0.4)'
           }}>
             {user?.photo_url ? (
-              <img src={user.photo_url} alt="Student" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
+              <img src={resolveAssetUrl(user.photo_url)} alt="Student" style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} />
             ) : (
               (user?.student_name || user?.full_name || 'S')[0].toUpperCase()
             )}
@@ -356,7 +356,7 @@ export default function StudentPortal({ user, onOpenReportCard }) {
                           {hw.submission_file_url && (
                             <div style={{ marginTop: '6px' }}>
                               <a
-                                href={hw.submission_file_url.startsWith('http') ? hw.submission_file_url : `http://localhost:8000${hw.submission_file_url}`}
+                                href={resolveAssetUrl(hw.submission_file_url)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 style={{ fontSize: '12px', color: '#2563eb', fontWeight: 600, textDecoration: 'underline' }}

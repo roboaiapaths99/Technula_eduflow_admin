@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   Activity, Calendar, Tag, Image, ArrowRight
 } from 'lucide-react';
@@ -53,7 +53,7 @@ export default function ActivityTimeline({ user, studentId, onOpenAlbum }) {
             {act.cover_image_url && (
               <div style={{ width: '160px', height: '120px', borderRadius: '10px', overflow: 'hidden', flexShrink: 0 }}>
                 <img
-                  src={act.cover_image_url.startsWith('http') ? act.cover_image_url : `${API_BASE || 'http://localhost:8000'}${act.cover_image_url}`}
+                  src={resolveAssetUrl(act.cover_image_url)}
                   alt={act.title}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />

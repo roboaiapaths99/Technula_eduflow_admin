@@ -31,16 +31,6 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
 
   const isSunday = myLecturesData?.is_sunday || classScheduleData?.is_sunday;
 
-  if (isSunday) {
-    return (
-      <div className="tech-card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
-        <Calendar size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
-        <h3 style={{ fontSize: '18px', fontWeight: 800 }}>Sunday — School Closed</h3>
-        <p style={{ fontSize: '13px', marginTop: '4px' }}>Enjoy your weekend! Teaching schedule resumes on Monday.</p>
-      </div>
-    );
-  }
-
   const assignedClasses = myLecturesData?.assigned_classes || user?.assignments || [];
   const isClassTeacherOfSelected = assignedClasses.some(
     (ac) => String(ac.grade) === String(grade) && String(ac.section).toUpperCase() === String(section).toUpperCase() && ac.role_type === 'ClassTeacher'
@@ -56,6 +46,16 @@ export default function TeacherSchedule({ schoolId, grade = '10', section = 'A',
       }
     }
   }, [viewMode, schoolId]);
+
+  if (isSunday) {
+    return (
+      <div className="tech-card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+        <Calendar size={36} style={{ margin: '0 auto 12px', opacity: 0.5 }} />
+        <h3 style={{ fontSize: '18px', fontWeight: 800 }}>Sunday — School Closed</h3>
+        <p style={{ fontSize: '13px', marginTop: '4px' }}>Enjoy your weekend! Teaching schedule resumes on Monday.</p>
+      </div>
+    );
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   Calendar, Plus, Trash2, Edit2, CheckCircle2, AlertCircle,
   FileText, Upload, Eye, EyeOff, Save, X, Clock, MapPin,
@@ -373,7 +373,7 @@ export default function DatesheetManager({ user }) {
                 <div style={{ display: 'flex', gap: '6px' }}>
                   {d.pdf_url && (
                     <a
-                      href={d.pdf_url.startsWith('http') ? d.pdf_url : `${API_BASE || 'http://localhost:8000'}${d.pdf_url}`}
+                      href={resolveAssetUrl(d.pdf_url)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="btn-secondary"

@@ -32,22 +32,24 @@ export default function DonutChart({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
 
-  let accumulatedOffset = 0;
-  const segments = data.map((d, idx) => {
-    const val = Number(d.value) || 0;
-    const pct = val / total;
-    const strokeDasharray = `${pct * circumference} ${circumference}`;
-    const strokeDashoffset = -accumulatedOffset;
-    accumulatedOffset += pct * circumference;
-
-    return {
-      ...d,
-      pct: Math.round(pct * 100),
-      strokeDasharray,
-      strokeDashoffset,
-      idx
-    };
-  });
+  const { segments } = data.reduce(
+    (acc, d, idx) => {
+      const val = Number(d.value) || 0;
+      const pct = val / total;
+      const strokeDasharray = `${pct * circumference} ${circumference}`;
+      const strokeDashoffset = -acc.offset;
+      acc.segments.push({
+        ...d,
+        pct: Math.round(pct * 100),
+        strokeDasharray,
+        strokeDashoffset,
+        idx,
+      });
+      acc.offset += pct * circumference;
+      return acc;
+    },
+    { offset: 0, segments: [] }
+  );
 
   const displayCenterValue = centerValue !== null ? centerValue : total;
 

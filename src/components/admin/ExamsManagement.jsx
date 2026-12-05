@@ -4,6 +4,7 @@ import {
   RefreshCw, Search, ShieldCheck, Upload, AlertTriangle, ArrowLeft,
   Award, BarChart3, Unlock, Send, RotateCcw, Trash2, Edit2, X, Users, Layers, Copy, ChevronDown
 } from 'lucide-react';
+import { openPrintWindow } from '../../utils/printWindow';
 import { api } from '../../api';
 import ExamCreationWizard from './ExamCreationWizard';
 
@@ -332,12 +333,12 @@ export default function ExamsManagement({
 
   const loadRisk = useCallback(async () => {
     try {
-      const res = await api.getRiskCases();
+      const res = await api.getRiskCases(schoolId);
       setRiskCases(Array.isArray(res) ? res : (res?.cases || []));
     } catch {
       setRiskCases([]);
     }
-  }, []);
+  }, [schoolId]);
 
   useEffect(() => {
     if (!selectedExamId) return;
@@ -348,13 +349,15 @@ export default function ExamsManagement({
 
   const openDuplicateModal = (ex) => {
     setDupError('');
+    const today = new Date();
+    const nextWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7);
     setDupForm({
       name: `${ex.name} (Copy)`,
       exam_code: '',
       term: ex.term || 'Term 1',
       academic_year: ex.academic_year || schoolAy,
-      start_date: new Date().toISOString().slice(0, 10),
-      end_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+      start_date: today.toISOString().slice(0, 10),
+      end_date: nextWeek.toISOString().slice(0, 10),
     });
     setDuplicateTarget(ex);
   };
@@ -639,12 +642,7 @@ export default function ExamsManagement({
   const handlePrintDatesheet = async () => {
     try {
       const html = await api.fetchPrintableDatesheetHtml(selectedExamId);
-      const w = window.open('', '_blank');
-      if (w) {
-        w.document.open();
-        w.document.write(html);
-        w.document.close();
-      }
+      openPrintWindow(html);
     } catch (err) {
       notify(err.message || 'Failed to generate printable datesheet', 'error');
     }

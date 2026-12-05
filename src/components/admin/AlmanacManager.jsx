@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   BookOpen, Plus, Trash2, FileText, Upload, CheckCircle2,
   AlertCircle, Calendar, Clock, Download, X
@@ -165,7 +165,7 @@ export default function AlmanacManager({ user }) {
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '16px', borderTop: '1px solid #e2e8f0', paddingTop: '10px' }}>
                 <a
-                  href={d.file_url.startsWith('http') ? d.file_url : `${API_BASE || 'http://localhost:8000'}${d.file_url}`}
+                  href={resolveAssetUrl(d.file_url)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="btn-secondary"

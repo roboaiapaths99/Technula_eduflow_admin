@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import { useRealtimeRefresh } from '../../realtime';
 import {
   CreditCard, DollarSign, Receipt, Settings, CheckCircle2,
@@ -75,7 +75,7 @@ export default function FeeManager({ schoolId, students = [] }) {
   const [filterGrade, setFilterGrade] = useState('ALL');
   const [filterHead, setFilterHead] = useState('ALL');
 
-  const [structForm, setStructForm] = useState({
+  const [structForm, setStructForm] = useState(() => ({
     grade: '10',
     target_section: 'ALL',
     fee_code: '',
@@ -89,7 +89,7 @@ export default function FeeManager({ schoolId, students = [] }) {
     late_fine_per_day: 50,
     max_fine: '',
     is_optional: false,
-  });
+  }));
 
   // Gateway & School Bank/QR Config Form
   const [configForm, setConfigForm] = useState({
@@ -2015,7 +2015,7 @@ export default function FeeManager({ schoolId, students = [] }) {
                     {configForm.qr_code_url ? (
                       <div style={{ width: '64px', height: '64px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #cbd5e1', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                         <img
-                          src={configForm.qr_code_url.startsWith('http') ? configForm.qr_code_url : `${API_BASE}${configForm.qr_code_url}`}
+                          src={resolveAssetUrl(configForm.qr_code_url)}
                           alt="School Payment QR"
                           style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                           onError={(e) => { e.target.style.display = 'none'; }}
@@ -2144,7 +2144,7 @@ export default function FeeManager({ schoolId, students = [] }) {
                   {configForm.receipt_template_url ? (
                     <div style={{ width: '100px', height: '60px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                       <img
-                        src={configForm.receipt_template_url.startsWith('http') ? configForm.receipt_template_url : `${API_BASE}${configForm.receipt_template_url}`}
+                        src={resolveAssetUrl(configForm.receipt_template_url)}
                         alt="Uploaded School Letterhead"
                         style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                       />
@@ -2422,7 +2422,7 @@ export default function FeeManager({ schoolId, students = [] }) {
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 {printedReceipt.school?.stamp_url && (
                   <img
-                    src={printedReceipt.school.stamp_url.startsWith('http') ? printedReceipt.school.stamp_url : `${API_BASE}${printedReceipt.school.stamp_url}`}
+                    src={resolveAssetUrl(printedReceipt.school.stamp_url)}
                     alt="School Official Stamp"
                     style={{ width: '64px', height: '64px', objectFit: 'contain', opacity: 0.9 }}
                   />
@@ -2437,7 +2437,7 @@ export default function FeeManager({ schoolId, students = [] }) {
               <div style={{ textAlign: 'center', minWidth: '130px' }}>
                 {printedReceipt.school?.signature_url ? (
                   <img
-                    src={printedReceipt.school.signature_url.startsWith('http') ? printedReceipt.school.signature_url : `${API_BASE}${printedReceipt.school.signature_url}`}
+                    src={resolveAssetUrl(printedReceipt.school.signature_url)}
                     alt="Principal Signature"
                     style={{ height: '38px', maxWidth: '120px', objectFit: 'contain', marginBottom: '2px' }}
                   />

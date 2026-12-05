@@ -1,31 +1,32 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, lazy } from 'react';
 import { api, API_BASE, resolveAssetUrl, getUser, setUser } from '../../api';
 import { sanitizeMobileInput, validateIndianMobile } from '../../utils/phoneValidation';
 import BarChart from '../analytics/BarChart';
 import TrendLine from '../analytics/TrendLine';
 import DonutChart from '../analytics/DonutChart';
 import StudentProgressAnalytics from '../analytics/StudentProgressAnalytics';
-import FeeManager from './FeeManager';
-import TimetableManager from './TimetableManager';
-import CalendarManager from './CalendarManager';
-import BulkStudentModal from './BulkStudentModal';
-import StaffManager from './StaffManager';
-import BulkStudentUpload from './BulkStudentUpload';
-import BulkFacultyUpload from './BulkFacultyUpload';
-import BulkTeacherAssignmentModal from './BulkTeacherAssignmentModal';
-import FacultyWorkspace from './FacultyWorkspace';
-import PlanSelector from '../subscription/PlanSelector';
-import GatePassQueue from './GatePassQueue';
-import VisitorLogManager from './VisitorLogManager';
-import DatesheetManager from './DatesheetManager';
-import AlmanacManager from './AlmanacManager';
-import HolidayManager from './HolidayManager';
-import GalleryManager from './GalleryManager';
-import ActivityManager from './ActivityManager';
-import NotificationBroadcastModal from './NotificationBroadcastModal';
-import BrandingManager from './BrandingManager';
-import ExamsManagement from './ExamsManagement';
-import PendingProfileQueue from './PendingProfileQueue';
+
+const FeeManager = lazy(() => import('./FeeManager'));
+const TimetableManager = lazy(() => import('./TimetableManager'));
+const CalendarManager = lazy(() => import('./CalendarManager'));
+const BulkStudentModal = lazy(() => import('./BulkStudentModal'));
+const StaffManager = lazy(() => import('./StaffManager'));
+const BulkStudentUpload = lazy(() => import('./BulkStudentUpload'));
+const BulkFacultyUpload = lazy(() => import('./BulkFacultyUpload'));
+const BulkTeacherAssignmentModal = lazy(() => import('./BulkTeacherAssignmentModal'));
+const FacultyWorkspace = lazy(() => import('./FacultyWorkspace'));
+const PlanSelector = lazy(() => import('../subscription/PlanSelector'));
+const GatePassQueue = lazy(() => import('./GatePassQueue'));
+const VisitorLogManager = lazy(() => import('./VisitorLogManager'));
+const DatesheetManager = lazy(() => import('./DatesheetManager'));
+const AlmanacManager = lazy(() => import('./AlmanacManager'));
+const HolidayManager = lazy(() => import('./HolidayManager'));
+const GalleryManager = lazy(() => import('./GalleryManager'));
+const ActivityManager = lazy(() => import('./ActivityManager'));
+const NotificationBroadcastModal = lazy(() => import('./NotificationBroadcastModal'));
+const BrandingManager = lazy(() => import('./BrandingManager'));
+const ExamsManagement = lazy(() => import('./ExamsManagement'));
+const PendingProfileQueue = lazy(() => import('./PendingProfileQueue'));
 import {
   Users, GraduationCap, Calendar, AlertTriangle, LifeBuoy,
   TrendingUp, Search, FileText, CheckCircle2, ArrowUpRight,
@@ -41,19 +42,36 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
     return externalTab || localStorage.getItem('eduflow_admin_tab') || 'home';
   });
 
-  useEffect(() => {
-    if (externalTab && externalTab !== activeTab) {
-      setActiveTabRaw(externalTab);
-    }
-  }, [externalTab]);
+  const closeAllModals = useCallback(() => {
+    setShowAddStudent(false);
+    setShowBulkUpload(false);
+    setShowAddTeacher(false);
+    setShowBulkFacultyUpload(false);
+    setShowAssignTeacher(false);
+    setShowAddExam(false);
+    setShowAddSubject(false);
+  }, []);
 
-  const setActiveTab = (tab) => {
+  useEffect(() => {
+    if (externalTab) {
+      setActiveTabRaw((prev) => {
+        if (externalTab !== prev) {
+          closeAllModals();
+          return externalTab;
+        }
+        return prev;
+      });
+    }
+  }, [externalTab, closeAllModals]);
+
+  const setActiveTab = useCallback((tab) => {
     setActiveTabRaw(tab);
+    closeAllModals();
     if (onTabChange) onTabChange(tab);
     try {
       localStorage.setItem('eduflow_admin_tab', tab);
     } catch (e) { }
-  };
+  }, [onTabChange, closeAllModals]);
 
   useEffect(() => {
     const applyPending = (detail) => {
@@ -66,7 +84,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
     const handler = (e) => applyPending(e?.detail);
     window.addEventListener('eduflow:navigate', handler);
     return () => window.removeEventListener('eduflow:navigate', handler);
-  }, []);
+  }, [setActiveTab]);
   const [stats, setStats] = useState(null);
   const [students, setStudents] = useState([]);
   const [teachers, setTeachers] = useState([]);
@@ -437,16 +455,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
     }
   }, [selectedGrade, selectedSection, analyticsExam, toppersScope]);
 
-  // Clean up any open modals when navigating between tabs
-  useEffect(() => {
-    setShowAddStudent(false);
-    setShowBulkUpload(false);
-    setShowAddTeacher(false);
-    setShowBulkFacultyUpload(false);
-    setShowAssignTeacher(false);
-    setShowAddExam(false);
-    setShowAddSubject(false);
-  }, [activeTab]);
+  // Modal cleanups are handled on tab transitions in setActiveTab / externalTab effect
 
   // ── School Settings & Gateway Handlers ──
   const handleSaveSchoolSettings = async (e) => {
@@ -928,7 +937,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           {schoolProfile?.logo_url ? (
             <img
-              src={schoolProfile.logo_url.startsWith('http') ? schoolProfile.logo_url : `${API_BASE || 'http://localhost:8000'}${schoolProfile.logo_url}`}
+              src={resolveAssetUrl(schoolProfile.logo_url)}
               alt="School Crest"
               style={{ width: '54px', height: '54px', borderRadius: '12px', objectFit: 'cover', border: '1.5px solid #cbd5e1', background: '#ffffff', padding: '2px' }}
             />
@@ -1020,6 +1029,32 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
           gap: '8px',
         }}>
           <Sparkles size={16} /> {scanMessage}
+        </div>
+      )}
+
+      {actionError && !showAddStudent && (
+        <div style={{
+          background: '#fef2f2',
+          color: '#b91c1c',
+          border: '1px solid #fecaca',
+          padding: '12px 16px',
+          borderRadius: '10px',
+          marginBottom: '20px',
+          fontSize: '14px',
+          fontWeight: 600,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '8px',
+        }}>
+          <span>⚠️ {actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError('')}
+            style={{ background: 'transparent', border: 'none', color: '#b91c1c', cursor: 'pointer', fontWeight: 700 }}
+          >
+            ✕
+          </button>
         </div>
       )}
 
@@ -1623,7 +1658,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
                           flexShrink: 0
                         }}>
                           {st.photo_url ? (
-                            <img src={st.photo_url.startsWith('http') ? st.photo_url : `${API_BASE || 'http://localhost:8000'}${st.photo_url}`} alt={st.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                            <img src={resolveAssetUrl(st.photo_url)} alt={st.name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                           ) : (
                             <span style={{ fontSize: '12px', fontWeight: 800, color: 'var(--primary)' }}>
                               {(st.name || 'S')[0].toUpperCase()}
@@ -2618,7 +2653,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
                       {paymentConfig.receipt_template_url ? (
                         <div style={{ width: '100px', height: '60px', background: '#ffffff', borderRadius: '6px', border: '1px solid #e2e8f0', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                           <img
-                            src={paymentConfig.receipt_template_url.startsWith('http') ? paymentConfig.receipt_template_url : `${API_BASE}${paymentConfig.receipt_template_url}`}
+                            src={resolveAssetUrl(paymentConfig.receipt_template_url)}
                             alt="Uploaded School Letterhead"
                             style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                           />
@@ -2741,10 +2776,8 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
       ══════════════════════════════════════════ */}
       {activeTab === 'subscription' && (
         <PlanSelector
-          currentPlan={schoolProfile?.subscription_plan || 'starter'}
-          onPlanSelected={() => {
-            loadSchoolProfile();
-            loadStats();
+          onPlanUpdated={() => {
+            loadAllData();
           }}
         />
       )}
@@ -2851,7 +2884,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
                 }}>
                   {studentForm.photo_url ? (
                     <img
-                      src={studentForm.photo_url.startsWith('http') ? studentForm.photo_url : `${API_BASE || 'http://localhost:8000'}${studentForm.photo_url}`}
+                      src={resolveAssetUrl(studentForm.photo_url)}
                       alt="Preview"
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />
@@ -3228,7 +3261,7 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
                 }}>
                   {dossierStudent.photo_url ? (
                     <img
-                      src={dossierStudent.photo_url.startsWith('http') ? dossierStudent.photo_url : `${API_BASE || 'http://localhost:8000'}${dossierStudent.photo_url}`}
+                      src={resolveAssetUrl(dossierStudent.photo_url)}
                       alt={dossierStudent.name}
                       style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                     />

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api, API_BASE } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   Award, FileText, CheckCircle2, XCircle, Clock, Upload,
   Printer, ShieldCheck, Search, Filter, AlertCircle, RefreshCw
@@ -136,7 +136,7 @@ export default function CertificatesManager({ user }) {
             </div>
             {assets?.stamp_image_url ? (
               <div style={{ marginBottom: '10px' }}>
-                <img src={`${API_BASE}${assets.stamp_image_url}`} alt="Stamp" style={{ maxHeight: '70px', borderRadius: '4px' }} />
+                <img src={resolveAssetUrl(assets.stamp_image_url)} alt="Stamp" style={{ maxHeight: '70px', borderRadius: '4px' }} />
                 <div style={{ fontSize: '11px', color: 'var(--accent-emerald)', fontWeight: 700, marginTop: '4px' }}>✓ Stamp Configured</div>
               </div>
             ) : (
@@ -163,7 +163,7 @@ export default function CertificatesManager({ user }) {
             </div>
             {assets?.signature_image_url ? (
               <div style={{ marginBottom: '10px' }}>
-                <img src={`${API_BASE}${assets.signature_image_url}`} alt="Signature" style={{ maxHeight: '45px' }} />
+                <img src={resolveAssetUrl(assets.signature_image_url)} alt="Signature" style={{ maxHeight: '45px' }} />
                 <div style={{ fontSize: '11px', color: 'var(--accent-emerald)', fontWeight: 700, marginTop: '4px' }}>✓ Signature Configured</div>
               </div>
             ) : (

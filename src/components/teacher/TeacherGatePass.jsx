@@ -44,14 +44,7 @@ export default function TeacherGatePass({ user, grade, section }) {
 
   const loadPasses = async () => {
     try {
-      const data = await api.getTeacherClassGatePasses?.(grade, section) ||
-        await (async () => {
-          const res = await fetch(`${api.API_BASE || 'http://localhost:8000'}/gate-passes/teacher/class?grade=${grade}&section=${section}`, {
-            headers: { 'Authorization': `Bearer ${localStorage.getItem('technulaeduflow_token')}` }
-          });
-          return res.json();
-        })();
-
+      const data = await api.getTeacherClassGatePasses(grade, section);
       setPasses(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err.message || 'Failed to load class gate passes');

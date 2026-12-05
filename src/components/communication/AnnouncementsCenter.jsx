@@ -4,7 +4,7 @@ import { Megaphone, Send, MessageSquare, Mail, Bell, Pin, CheckCircle2, Edit2, T
 
 export default function AnnouncementsCenter({ user }) {
   const schoolId = user?.school_id;
-  const isAdmin = user?.role?.toLowerCase() === 'admin';
+  const isAdmin = ['admin', 'principal', 'vice_principal', 'vice-principal', 'schooladmin', 'director'].includes((user?.role || '').toLowerCase());
 
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);

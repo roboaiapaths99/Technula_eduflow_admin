@@ -105,7 +105,9 @@ export function connectRealtime() {
  */
 export function useRealtimeRefresh(resources = [], onRefresh) {
   const cbRef = useRef(onRefresh);
-  cbRef.current = onRefresh;
+  useEffect(() => {
+    cbRef.current = onRefresh;
+  }, [onRefresh]);
   const lastFocusFetchRef = useRef(0);
   const resourceKey = Array.isArray(resources) ? resources.join(',') : String(resources || '');
 
