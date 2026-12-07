@@ -47,7 +47,7 @@ export default function StudentPortal({ user, onOpenReportCard }) {
     setError(null);
     try {
       const promises = [
-        api.listAnnouncements ? api.listAnnouncements() : Promise.resolve([]),
+        api.listAnnouncements ? api.listAnnouncements(user?.school_id, 'STUDENTS') : Promise.resolve([]),
       ];
 
       if (studentId) {
@@ -78,7 +78,7 @@ export default function StudentPortal({ user, onOpenReportCard }) {
     }
   };
 
-  const attRate = overview?.attendance_rate ?? 95.0;
+  const attRate = overview?.attendance_rate ?? null;
 
   return (
     <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '24px 16px', display: 'flex', flexDirection: 'column', gap: '24px' }}>
@@ -145,7 +145,7 @@ export default function StudentPortal({ user, onOpenReportCard }) {
             textAlign: 'center',
             minWidth: '100px'
           }}>
-            <div style={{ fontSize: '20px', fontWeight: 800 }}>{attRate}%</div>
+            <div style={{ fontSize: '20px', fontWeight: 800 }}>{attRate !== null ? `${attRate}%` : 'N/A'}</div>
             <div style={{ fontSize: '11px', textTransform: 'uppercase', opacity: 0.85, letterSpacing: '0.05em' }}>Attendance</div>
           </div>
           <div style={{
@@ -235,18 +235,18 @@ export default function StudentPortal({ user, onOpenReportCard }) {
                   <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary)' }}>
                     Attendance Health
                   </h3>
-                  <span className={`pill ${attRate >= 75 ? 'pill-success' : 'pill-danger'}`}>
-                    {attRate >= 75 ? 'CBSE Compliant' : 'Low Attendance Alert'}
+                  <span className={`pill ${attRate === null ? 'pill-neutral' : attRate >= 75 ? 'pill-success' : 'pill-danger'}`}>
+                    {attRate === null ? 'Data Unavailable' : attRate >= 75 ? 'CBSE Compliant' : 'Low Attendance Alert'}
                   </span>
                 </div>
-                <div style={{ fontSize: '36px', fontWeight: 900, color: attRate >= 75 ? '#10b981' : '#ef4444' }}>
-                  {attRate}%
+                <div style={{ fontSize: '36px', fontWeight: 900, color: attRate === null ? '#64748b' : attRate >= 75 ? '#10b981' : '#ef4444' }}>
+                  {attRate !== null ? `${attRate}%` : 'N/A'}
                 </div>
                 <p style={{ fontSize: '13px', color: '#64748b', marginTop: '6px' }}>
                   Minimum 75% attendance is required for CBSE term exams. Keep up regular campus attendance!
                 </p>
                 <div style={{ height: '8px', background: '#e2e8f0', borderRadius: '4px', overflow: 'hidden', marginTop: '12px' }}>
-                  <div style={{ height: '100%', width: `${Math.min(attRate, 100)}%`, background: attRate >= 75 ? '#10b981' : '#ef4444', borderRadius: '4px' }} />
+                  <div style={{ height: '100%', width: `${attRate !== null ? Math.min(attRate, 100) : 0}%`, background: attRate === null ? '#cbd5e1' : attRate >= 75 ? '#10b981' : '#ef4444', borderRadius: '4px' }} />
                 </div>
               </div>
 

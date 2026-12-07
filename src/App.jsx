@@ -324,7 +324,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'teacher_attendance' && (
+        {activeTab === 'teacher_attendance' && (isTeacher || isAdmin || isSuperAdmin) && (
           <TeacherPWA
             user={user}
             onOpenReportCard={handleOpenReportCard}
@@ -336,7 +336,7 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'teacher_marks' && (
+        {activeTab === 'teacher_marks' && (isTeacher || isAdmin || isSuperAdmin) && (
           <TeacherPWA
             user={user}
             onOpenReportCard={handleOpenReportCard}
@@ -348,27 +348,27 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'parent_portal' && (
+        {activeTab === 'parent_portal' && (isParent || isAdmin || isSuperAdmin) && (
           <ParentPortal user={user} onOpenReportCard={handleOpenReportCard} />
         )}
 
-        {activeTab === 'student_portal' && (
+        {activeTab === 'student_portal' && (isStudent || isAdmin || isSuperAdmin) && (
           <StudentPortal user={user} onOpenReportCard={handleOpenReportCard} />
         )}
 
-        {activeTab === 'risk_cases' && (
+        {activeTab === 'risk_cases' && (isTeacher || isAdmin || isSuperAdmin) && (
           <RiskCenter user={user} />
         )}
 
-        {activeTab === 'exam_sheets' && (
+        {activeTab === 'exam_sheets' && (isTeacher || isAdmin || isSuperAdmin) && (
           <ExamSheetManager user={user} />
         )}
 
-        {activeTab === 'certificates' && (
+        {activeTab === 'certificates' && (isAdmin || isSuperAdmin) && (
           <CertificatesManager user={user} />
         )}
 
-        {activeTab === 'ptc_admin' && (
+        {activeTab === 'ptc_admin' && (isTeacher || isAdmin || isSuperAdmin) && (
           <PTCManager user={user} />
         )}
 
@@ -380,7 +380,7 @@ export default function App() {
           <AnnouncementsCenter user={user} />
         )}
 
-        {activeTab === 'gate_scanner' && (
+        {activeTab === 'gate_scanner' && (['security', 'gatestaff'].includes((user.role || '').toLowerCase()) || isAdmin || isSuperAdmin) && (
           <GateSecurityScanner user={user} onLogout={handleLogout} />
         )}
         </Suspense>

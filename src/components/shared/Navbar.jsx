@@ -646,6 +646,18 @@ export default function Navbar({
               <button type="button" onClick={() => { setActiveTab('tickets'); setMobileMenuOpen(false); }} className={activeTab === 'tickets' ? 'btn-primary' : 'btn-secondary'} style={{ textAlign: 'left', padding: '10px' }}>Helpdesk</button>
             </>
           )}
+
+          {isSuperAdmin && (
+            <button type="button" onClick={() => { setActiveTab('superadmin_overview'); setMobileMenuOpen(false); }} className={activeTab === 'superadmin_overview' ? 'btn-primary' : 'btn-secondary'} style={{ textAlign: 'left', padding: '10px' }}>Platform Overview</button>
+          )}
+
+          {isStudent && (
+            <button type="button" onClick={() => { setActiveTab('student_portal'); setMobileMenuOpen(false); }} className={activeTab === 'student_portal' ? 'btn-primary' : 'btn-secondary'} style={{ textAlign: 'left', padding: '10px' }}>My Student Portal</button>
+          )}
+
+          {['security', 'gatestaff'].includes(roleLower) && (
+            <button type="button" onClick={() => { setActiveTab('gate_scanner'); setMobileMenuOpen(false); }} className={activeTab === 'gate_scanner' ? 'btn-primary' : 'btn-secondary'} style={{ textAlign: 'left', padding: '10px' }}>Gate Security Scanner</button>
+          )}
         </div>
       )}
     </header>

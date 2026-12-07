@@ -80,7 +80,7 @@ export default function AlmanacViewer({ user, studentId }) {
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span className="pill" style={{ background: '#e0e7ff', color: '#4338ca', fontSize: '11px', textTransform: 'capitalize' }}>
-                    {doc.category.replace('_', ' ')}
+                    {(doc.category || 'general').replace(/_/g, ' ')}
                   </span>
                   <span style={{ fontSize: '11px', color: '#94a3b8' }}>v{doc.version}</span>
                 </div>

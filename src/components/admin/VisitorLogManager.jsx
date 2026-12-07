@@ -214,7 +214,7 @@ export default function VisitorLogManager({ user }) {
                   </td>
                   <td style={{ padding: '14px 18px' }}>
                     <span style={{ padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, background: '#f1f5f9', color: '#334155' }}>
-                      {v.purpose.replace('_', ' ')}
+                      {(v.purpose || 'visit').replace(/_/g, ' ')}
                     </span>
                   </td>
                   <td style={{ padding: '14px 18px', color: '#334155' }}>

@@ -3,6 +3,7 @@ import { api, resolveAssetUrl } from '../../api';
 import { useRealtimeRefresh } from '../../realtime';
 import TrendLine from '../analytics/TrendLine';
 import ChatDrawer from '../communication/ChatDrawer';
+import AnnouncementsCenter from '../communication/AnnouncementsCenter';
 import GatePassCenter from './GatePassCenter';
 import DatesheetViewer from './DatesheetViewer';
 import AlmanacViewer from './AlmanacViewer';
@@ -723,6 +724,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
             { id: 'diary', label: `Teacher Diary (${diaryEntries.length})`, icon: <FileText size={15} /> },
             { id: 'leaves', label: `Leave (${leavesList.length})`, icon: <FileCheck size={15} /> },
             { id: 'schedule', label: "Today's Periods", icon: <Clock size={15} /> },
+            { id: 'notices', label: 'School Notices', icon: <Bell size={15} /> },
             { id: 'profile', label: 'Student Dossier & Contacts', icon: <UserCheck size={15} /> },
           ].map((tab) => (
           <button
@@ -1145,7 +1147,7 @@ export default function ParentPortal({ user, onOpenReportCard }) {
                       {l.attachment_url && (
                         <div style={{ marginTop: '6px' }}>
                           <a
-                            href={l.attachment_url}
+                            href={resolveAssetUrl(l.attachment_url)}
                             target="_blank"
                             rel="noreferrer"
                             style={{ fontSize: '12px', color: 'var(--primary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
@@ -1678,15 +1680,14 @@ export default function ParentPortal({ user, onOpenReportCard }) {
                           Applied: {cert.created_at ? new Date(cert.created_at).toLocaleDateString() : 'Recent'}
                         </span>
                         {isApproved && cert.certificate_number ? (
-                          <a
-                            href={api.getCertificateViewUrl(cert.certificate_number)}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => api.openAuthenticatedWindow(`/certificates/view/${encodeURIComponent(cert.certificate_number)}/html`).catch(() => {})}
                             className="btn-primary"
-                            style={{ fontSize: '12px', padding: '6px 12px', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                            style={{ fontSize: '12px', padding: '6px 12px', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '4px', border: 'none' }}
                           >
                             <Eye size={13} /> View Sealed Certificate
-                          </a>
+                          </button>
                         ) : (
                           <span style={{ fontSize: '12px', color: '#d97706', fontWeight: 600 }}>
                             {isPending ? '⏳ Awaiting Principal Seal' : 'Rejected'}
@@ -1952,6 +1953,10 @@ export default function ParentPortal({ user, onOpenReportCard }) {
       )}
 
       {/* ── STUDENT DOSSIER & PROFILE EDIT TAB ── */}
+      {activeTab === 'notices' && (
+        <AnnouncementsCenter user={user} schoolId={studentInfo?.school_id} />
+      )}
+
       {activeTab === 'profile' && (
         <ParentProfileEdit user={user} studentId={studentId} studentInfo={studentInfo} onProfileUpdated={() => loadChildData()} />
       )}

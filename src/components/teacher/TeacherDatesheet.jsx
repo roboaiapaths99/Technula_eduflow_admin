@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import {
   CalendarDays, Plus, Trash2, CheckCircle2, AlertCircle, FileText,
   Upload, X, Check, Eye, Clock, MapPin, Send
@@ -294,7 +294,7 @@ export default function TeacherDatesheet({ user, grade, section }) {
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                 {ds.pdf_url && (
                   <a
-                    href={ds.pdf_url}
+                    href={resolveAssetUrl(ds.pdf_url)}
                     target="_blank"
                     rel="noreferrer"
                     className="btn-secondary"

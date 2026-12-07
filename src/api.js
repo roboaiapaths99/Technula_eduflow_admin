@@ -642,7 +642,7 @@ export const api = {
       },
       body: formData,
     }).then(async (res) => {
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || 'AI timetable parsing failed');
       return data;
     });
@@ -789,9 +789,28 @@ export const api = {
   },
   getStudentExamSheets: (studentId, requesterUserId) =>
     request(`/exam-sheets/student/${studentId}${requesterUserId ? `?requester_user_id=${requesterUserId}` : ''}`),
-  viewExamSheetUrl: (sheetId) => {
+  viewExamSheetUrl: (sheetId) => `${API_BASE}/exam-sheets/view/${sheetId}`,
+  fetchAuthenticatedBlobUrl: async (path) => {
     const token = getToken();
-    return `${API_BASE}/exam-sheets/view/${sheetId}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Failed to load document (${res.status})`);
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+  },
+  openAuthenticatedWindow: async (path) => {
+    const token = getToken();
+    const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error(`Failed to open document (${res.status})`);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   },
 
   // ── Phase 2: Certificates & TC ───────────

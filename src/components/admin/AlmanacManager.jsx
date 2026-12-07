@@ -155,7 +155,7 @@ export default function AlmanacManager({ user }) {
                   {d.title}
                 </h4>
                 <div style={{ fontSize: '12px', color: '#64748b' }}>
-                  Category: <strong>{d.category.replace('_', ' ')}</strong> • Target: <strong>Class {d.target_grade}</strong>
+                  Category: <strong>{(d.category || 'general').replace(/_/g, ' ')}</strong> • Target: <strong>Class {d.target_grade}</strong>
                 </div>
 
                 <div style={{ marginTop: '12px', fontSize: '12px', color: '#475569', background: '#f8fafc', padding: '8px', borderRadius: '6px' }}>

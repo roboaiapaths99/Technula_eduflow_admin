@@ -26,6 +26,32 @@ export default function ExamSheetManager({ user }) {
 
   // Preview decrypted sheet modal
   const [previewSheet, setPreviewSheet] = useState(null);
+  const [previewBlobUrl, setPreviewBlobUrl] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    let currentUrl = null;
+    if (!previewSheet) {
+      setPreviewBlobUrl(null);
+      return;
+    }
+    api.fetchAuthenticatedBlobUrl(`/exam-sheets/view/${previewSheet.id}`)
+      .then((url) => {
+        if (!active) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        currentUrl = url;
+        setPreviewBlobUrl(url);
+      })
+      .catch(() => {
+        if (active) setPreviewBlobUrl(null);
+      });
+    return () => {
+      active = false;
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+    };
+  }, [previewSheet]);
 
   useEffect(() => {
     const loadStudents = async () => {
@@ -405,15 +431,14 @@ export default function ExamSheetManager({ user }) {
                 </span>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <a
-                  href={api.viewExamSheetUrl(previewSheet.id)}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => api.openAuthenticatedWindow(`/exam-sheets/view/${previewSheet.id}`).catch(() => {})}
                   className="btn-secondary"
-                  style={{ fontSize: '12px', padding: '4px 10px', textDecoration: 'none' }}
+                  style={{ fontSize: '12px', padding: '4px 10px', cursor: 'pointer' }}
                 >
                   Open in New Tab
-                </a>
+                </button>
                 <button onClick={() => setPreviewSheet(null)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
                   <X size={20} color="var(--text-secondary)" />
                 </button>
@@ -421,16 +446,20 @@ export default function ExamSheetManager({ user }) {
             </div>
 
             <div style={{ flex: 1, minHeight: '600px', background: '#F8FAFC', display: 'flex', flexDirection: 'column' }}>
-              {previewSheet.original_filename?.toLowerCase().endsWith('.pdf') ? (
+              {!previewBlobUrl ? (
+                <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                  Decrypting exam sheet...
+                </div>
+              ) : previewSheet.original_filename?.toLowerCase().endsWith('.pdf') ? (
                 <iframe
-                  src={api.viewExamSheetUrl(previewSheet.id)}
+                  src={previewBlobUrl}
                   title="Decrypted Student Exam Paper PDF"
                   style={{ width: '100%', height: '72vh', border: 'none' }}
                 />
               ) : (
                 <div style={{ padding: '20px', textAlign: 'center', overflowY: 'auto', flex: 1 }}>
                   <img
-                    src={api.viewExamSheetUrl(previewSheet.id)}
+                    src={previewBlobUrl}
                     alt="Decrypted Student Exam Paper"
                     style={{ maxWidth: '100%', maxHeight: '70vh', borderRadius: '8px', boxShadow: 'var(--shadow-md)', objectFit: 'contain' }}
                   />

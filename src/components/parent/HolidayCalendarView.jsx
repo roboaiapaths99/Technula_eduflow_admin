@@ -129,7 +129,7 @@ export default function HolidayCalendarView({ user }) {
                         background: h.holiday_type === 'national' ? '#fee2e2' : h.holiday_type === 'festival' ? '#fef3c7' : '#e0e7ff',
                         color: h.holiday_type === 'national' ? '#b91c1c' : h.holiday_type === 'festival' ? '#b45309' : '#4338ca',
                       }}>
-                        {h.holiday_type.replace('_', ' ')}
+                        {(h.holiday_type || 'holiday').replace(/_/g, ' ')}
                       </span>
                     </td>
                     <td style={{ padding: '14px 18px', color: '#334155', fontWeight: 600 }}>

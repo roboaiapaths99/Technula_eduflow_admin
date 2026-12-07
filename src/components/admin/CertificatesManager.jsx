@@ -278,7 +278,7 @@ export default function CertificatesManager({ user }) {
 
                       <td style={{ padding: '12px 10px' }}>
                         <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                          {r.certificate_type.replace('_', ' ').title ? r.certificate_type.replace('_', ' ').title() : r.certificate_type.replace('_', ' ')}
+                          {(r.certificate_type || '').replace(/_/g, ' ')}
                         </span>
                         {r.certificate_number && (
                           <div style={{ fontSize: '11px', color: 'var(--primary)', fontWeight: 800 }}>
@@ -335,15 +335,14 @@ export default function CertificatesManager({ user }) {
                           )}
 
                           {isApproved && (
-                            <a
-                              href={api.getCertificateViewUrl(r.certificate_number)}
-                              target="_blank"
-                              rel="noreferrer"
+                            <button
+                              type="button"
+                              onClick={() => api.openAuthenticatedWindow(`/certificates/view/${encodeURIComponent(r.certificate_number)}/html`).catch(() => {})}
                               className="btn-secondary"
-                              style={{ fontSize: '11px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
+                              style={{ fontSize: '11px', padding: '6px 12px', display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}
                             >
                               <Printer size={13} /> Print Certificate
-                            </a>
+                            </button>
                           )}
                         </div>
                       </td>

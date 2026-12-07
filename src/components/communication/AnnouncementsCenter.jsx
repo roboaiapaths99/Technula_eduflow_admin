@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../../api';
+import { useRealtimeRefresh } from '../../realtime';
 import { Megaphone, Send, MessageSquare, Mail, Bell, Pin, CheckCircle2, Edit2, Trash2, X, AlertCircle, Sparkles } from 'lucide-react';
 
-export default function AnnouncementsCenter({ user }) {
-  const schoolId = user?.school_id;
-  const isAdmin = ['admin', 'principal', 'vice_principal', 'vice-principal', 'schooladmin', 'director'].includes((user?.role || '').toLowerCase());
+export default function AnnouncementsCenter({ user, schoolId: propSchoolId }) {
+  const schoolId = propSchoolId || user?.school_id;
+  const isAdmin = ['superadmin', 'admin', 'principal', 'vice_principal', 'vice-principal', 'schooladmin', 'director'].includes((user?.role || '').toLowerCase());
 
   const [announcements, setAnnouncements] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -30,7 +31,17 @@ export default function AnnouncementsCenter({ user }) {
   const loadAnnouncements = async () => {
     setLoading(true);
     try {
-      const data = await api.getAnnouncements(schoolId);
+      const rLower = (user?.role || '').toLowerCase();
+      const roleFilter = isAdmin
+        ? undefined
+        : rLower === 'parent'
+          ? 'PARENTS'
+          : rLower === 'student'
+            ? 'STUDENTS'
+            : rLower.includes('teacher')
+              ? 'TEACHERS'
+              : undefined;
+      const data = await api.getAnnouncements(schoolId, roleFilter);
       setAnnouncements(data || []);
     } catch (e) {
       console.error(e);
@@ -42,6 +53,8 @@ export default function AnnouncementsCenter({ user }) {
   useEffect(() => {
     loadAnnouncements();
   }, [schoolId]);
+
+  useRealtimeRefresh(['announcements'], loadAnnouncements);
 
   const handleOpenCompose = () => {
     setEditingAnnouncement(null);
@@ -125,6 +138,7 @@ export default function AnnouncementsCenter({ user }) {
           target_role: targetRole,
           send_whatsapp: sendWhatsApp,
           send_email: sendEmail,
+          send_push: true,
           is_pinned: isPinned,
         });
         setSuccessMsg(res.message || 'Announcement broadcasted successfully!');
@@ -136,7 +150,7 @@ export default function AnnouncementsCenter({ user }) {
       loadAnnouncements();
       setTimeout(() => setSuccessMsg(null), 4000);
     } catch (e) {
-      alert('Failed to save announcement');
+      alert(e?.message || 'Failed to save announcement');
     } finally {
       setPosting(false);
     }
@@ -217,10 +231,13 @@ export default function AnnouncementsCenter({ user }) {
                   onChange={(e) => setTargetRole(e.target.value)}
                   className="form-input"
                 >
-                  <option value="ALL">Entire School (All Parents & Faculty)</option>
+                  <option value="ALL">Entire School (All Parents, Students & Faculty)</option>
                   <option value="PARENTS">Parents Only</option>
+                  <option value="STUDENTS">Students Only</option>
                   <option value="TEACHERS">Teachers Faculty Only</option>
-                  <option value="GRADE_10">Grade 10 Only</option>
+                  {[1,2,3,4,5,6,7,8,9,10,11,12].map((g) => (
+                    <option key={g} value={`GRADE_${g}`}>Grade {g} Only</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -237,25 +254,29 @@ export default function AnnouncementsCenter({ user }) {
               />
             </div>
 
-            {/* Delivery Channels */}
+            {/* Delivery Channels (only shown when composing new announcement) */}
             <div style={{ background: '#f8fafc', padding: '14px', borderRadius: '10px', marginBottom: '20px', display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={sendWhatsApp}
-                  onChange={(e) => setSendWhatsApp(e.target.checked)}
-                />
-                <span style={{ color: '#047857' }}>💬 Send WhatsApp Alert</span>
-              </label>
+              {!editingAnnouncement && (
+                <>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={sendWhatsApp}
+                      onChange={(e) => setSendWhatsApp(e.target.checked)}
+                    />
+                    <span style={{ color: '#047857' }}>💬 Send WhatsApp Alert</span>
+                  </label>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={sendEmail}
-                  onChange={(e) => setSendEmail(e.target.checked)}
-                />
-                <span style={{ color: '#4338ca' }}>✉️ Send Email Alert</span>
-              </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={sendEmail}
+                      onChange={(e) => setSendEmail(e.target.checked)}
+                    />
+                    <span style={{ color: '#4338ca' }}>✉️ Send Email Alert</span>
+                  </label>
+                </>
+              )}
 
               <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
                 <input
@@ -355,9 +376,9 @@ export default function AnnouncementsCenter({ user }) {
                 <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
                   Audience: <strong>{a.target_role || 'ALL'}</strong>
                 </span>
-                {a.broadcast_sent_count > 0 && (
+                {a.send_whatsapp && (
                   <span style={{ fontSize: '11px', color: '#059669', background: '#ecfdf5', padding: '2px 8px', borderRadius: '12px', fontWeight: 600 }}>
-                    Dispatched to {a.broadcast_sent_count} parents
+                    WhatsApp Enabled
                   </span>
                 )}
               </div>
@@ -467,12 +488,13 @@ export default function AnnouncementsCenter({ user }) {
                   className="form-input"
                   style={{ height: '40px' }}
                 >
-                  <option value="ALL">All Enrolled Students' Guardians</option>
-                  <option value="GRADE_10">Grade 10 Guardians Only</option>
-                  <option value="GRADE_9">Grade 9 Guardians Only</option>
-                  <option value="GRADE_8">Grade 8 Guardians Only</option>
-                  <option value="GRADE_7">Grade 7 Guardians Only</option>
-                  <option value="GRADE_6">Grade 6 Guardians Only</option>
+                  <option value="ALL">All Recipients (Parents, Teachers & Students)</option>
+                  <option value="PARENTS">Parents / Guardians Only</option>
+                  <option value="TEACHERS">Teachers Faculty Only</option>
+                  <option value="STUDENTS">Students Only</option>
+                  {[1,2,3,4,5,6,7,8,9,10,11,12].map((g) => (
+                    <option key={g} value={`GRADE_${g}`}>Grade {g} Guardians Only</option>
+                  ))}
                 </select>
                 <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: '6px 0 0' }}>
                   Recipients will be automatically deduplicated across siblings and primary contact numbers.

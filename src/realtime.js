@@ -8,10 +8,10 @@ let reconnectAttempts = 0;
 let manuallyClosed = false;
 let connectedToken = null;
 
-function getWsUrl(token) {
+function getWsUrl() {
   const base = (API_BASE || window.location.origin).replace(/\/+$/, '');
   const wsBase = base.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
-  return `${wsBase}/realtime/ws?token=${encodeURIComponent(token)}`;
+  return `${wsBase}/realtime/ws`;
 }
 
 export function isRealtimeConnected() {
@@ -52,7 +52,7 @@ export function connectRealtime() {
   connectedToken = token;
 
   try {
-    ws = new WebSocket(getWsUrl(token));
+    ws = new WebSocket(getWsUrl());
   } catch (err) {
     console.warn('[Realtime WS] Unable to open socket:', err);
     return;
@@ -60,6 +60,9 @@ export function connectRealtime() {
 
   ws.onopen = () => {
     reconnectAttempts = 0;
+    try {
+      ws.send(JSON.stringify({ type: 'auth', token }));
+    } catch (_) {}
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = setInterval(() => {
       if (ws && ws.readyState === WebSocket.OPEN) {
@@ -131,7 +134,8 @@ export function useRealtimeRefresh(resources = [], onRefresh) {
           (resList.includes('timetable') && evt.includes('TIMETABLE')) ||
           (resList.includes('homework') && evt.includes('HOMEWORK')) ||
           (resList.includes('marks') && (evt.includes('MARKS') || evt.includes('RESULT'))) ||
-          (resList.includes('leaves') && evt.includes('LEAVE'));
+          (resList.includes('leaves') && evt.includes('LEAVE')) ||
+          (resList.includes('announcements') && (evt.includes('ANNOUNCEMENT') || evt.includes('BROADCAST') || evt.includes('NOTICE')));
         if (matches) {
           cbRef.current?.();
         }

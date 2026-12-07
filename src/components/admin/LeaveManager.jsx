@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { api } from '../../api';
+import { api, resolveAssetUrl } from '../../api';
 import { FileCheck, CheckCircle2, XCircle, Clock, FileText, AlertCircle } from 'lucide-react';
 
 export default function LeaveManager({ schoolId }) {
@@ -121,7 +121,7 @@ export default function LeaveManager({ schoolId }) {
                   {l.attachment_url && (
                     <div style={{ marginTop: '6px' }}>
                       <a
-                        href={l.attachment_url}
+                        href={resolveAssetUrl(l.attachment_url)}
                         target="_blank"
                         rel="noreferrer"
                         style={{ fontSize: '12px', color: 'var(--primary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}

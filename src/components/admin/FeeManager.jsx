@@ -484,7 +484,8 @@ export default function FeeManager({ schoolId, students = [] }) {
       }
       loadData();
       if (selectedStudentId) {
-        loadStudentDues(selectedStudentId);
+        const refreshed = await api.getStudentFeeDues(selectedStudentId, overviewYear || academicYear || undefined);
+        setStudentDues(refreshed);
       }
     } catch (err) {
       setError(err.message || 'Failed to import fee submissions file');
@@ -2452,10 +2453,9 @@ export default function FeeManager({ schoolId, students = [] }) {
 
             {/* Action Buttons */}
             <div style={{ display: 'flex', gap: '10px', marginTop: '14px' }}>
-              <a
-                href={api.getFeeReceiptHtmlUrl(printedReceipt.receipt_no)}
-                target="_blank"
-                rel="noopener noreferrer"
+              <button
+                type="button"
+                onClick={() => api.openAuthenticatedWindow(`/fees/receipts/${encodeURIComponent(printedReceipt.receipt_no)}/html`).catch(() => {})}
                 className="btn-primary"
                 style={{
                   flex: 1,
@@ -2464,12 +2464,13 @@ export default function FeeManager({ schoolId, students = [] }) {
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '6px',
-                  textDecoration: 'none',
+                  border: 'none',
+                  cursor: 'pointer',
                   backgroundColor: '#0284c7'
                 }}
               >
                 <ExternalLink size={15} /> Official Printable / PDF
-              </a>
+              </button>
               <button
                 onClick={() => window.print()}
                 className="btn-secondary"

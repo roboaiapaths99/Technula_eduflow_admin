@@ -3443,14 +3443,20 @@ export default function AdminDashboard({ user, onOpenReportCard, onNavigate, ext
                     <Printer size={14} /> Progress Letter (A4)
                   </button>
                   <button
-                    onClick={() => {
+                    onClick={async () => {
                       const rawPhone = (dossierStudent.father_phone || dossierStudent.mother_phone || dossierStudent.emergency_contact_phone || '').replace(/[^0-9]/g, '');
                       const cleanPhone = rawPhone.length === 10 ? `91${rawPhone}` : rawPhone;
                       if (!cleanPhone) {
                         alert(`No contact phone number recorded for ${dossierStudent.name}'s parents. Please edit student record to add a phone number.`);
                         return;
                       }
-                      const letterUrl = api.getProgressLetterHtmlUrl(dossierStudent.id);
+                      let letterUrl = api.getProgressLetterHtmlUrl(dossierStudent.id);
+                      try {
+                        const rc = await api.getReportCard(dossierStudent.id, 'latest');
+                        if (rc?.progress_sig) {
+                          letterUrl += `${letterUrl.includes('?') ? '&' : '?'}sig=${encodeURIComponent(rc.progress_sig)}`;
+                        }
+                      } catch (_) {}
                       const text = encodeURIComponent(
                         `Dear Parent, greetings from school administration. Here is the academic progress report for your ward ${dossierStudent.name} (Class ${dossierStudent.grade}-${dossierStudent.section}, Roll No: ${dossierStudent.roll_no || '-'}). Official Progress Letter: ${letterUrl}`
                       );

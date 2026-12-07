@@ -668,7 +668,7 @@ export default function GateSecurityScanner({ user, onLogout }) {
                           fontSize: '11px',
                           fontWeight: 700
                         }}>
-                          {v.purpose.replace('_', ' ')}
+                          {(v.purpose || 'visit').replace(/_/g, ' ')}
                         </span>
                       </td>
                       <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>

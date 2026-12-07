@@ -295,7 +295,8 @@ export default function DatesheetManager({ user }) {
         ) : (
           datesheets.map((d) => {
             const isExp = Boolean(expandedCards[d.id]);
-            const shownEntries = isExp ? d.entries : d.entries.slice(0, 5);
+            const entries = Array.isArray(d.entries) ? d.entries : [];
+            const shownEntries = isExp ? entries : entries.slice(0, 5);
             return (
             <div key={d.id} className="tech-card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>

@@ -498,7 +498,7 @@ export default function PendingProfileQueue({ user }) {
                         </span>
                       ) : (
                         <span style={{ fontWeight: 600, color: 'var(--primary, #635bff)' }}>
-                          {r.field_name.replace(/_/g, ' ')}
+                          {(r.field_name || '').replace(/_/g, ' ')}
                         </span>
                       )}
                     </td>
